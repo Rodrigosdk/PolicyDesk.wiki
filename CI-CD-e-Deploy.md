@@ -1,6 +1,61 @@
-# CI/CD e Deploy
+# CI/CD e deploy: do commit à produção, sem passos manuais
 
-Esta página explica como o PolicyDesk é verificado a cada mudança e como chega à produção: um **Azure App Service Linux no plano F1 (gratuito)**, com um **Azure Database for PostgreSQL Flexible Server**.
+> **Para quem é este artigo:** para quem quer entender como o PolicyDesk é verificado e publicado, e para quem está aprendendo CI/CD, GitHub Actions e Azure.
+>
+> **Pré-requisitos:** saber o que é um commit e um pull request no Git. O resto é explicado do zero.
+>
+> **O que você vai aprender:** o que são CI e CD, os conceitos do GitHub Actions, cada passo do pipeline do PolicyDesk, como o deploy entra na Azure sem guardar senhas, a infraestrutura como código com Bicep e como fazer o primeiro deploy.
+
+---
+
+## O problema: "funciona na minha máquina"
+
+Sem automação, publicar uma versão nova é uma lista de passos manuais: compilar, rodar os testes (se alguém lembrar), gerar o pacote, entrar no servidor, copiar os arquivos, atualizar o banco, reiniciar. Cada passo é uma chance de erro, e cada pessoa faz de um jeito. Pior: quem garante que o código que foi para produção é o mesmo que passou nos testes?
+
+**CI/CD** é a resposta da indústria para isso:
+
+- **CI, Integração Contínua** (*Continuous Integration*): a cada mudança enviada ao repositório, um servidor compila o código e roda todos os testes automaticamente. Se algo quebrar, a equipe sabe em minutos, e não na semana do lançamento.
+- **CD, Entrega Contínua** (*Continuous Delivery/Deployment*): toda versão que passa no CI é empacotada e publicada automaticamente, sempre pelo mesmo caminho.
+
+O resultado: publicar deixa de ser um evento arriscado e vira algo rotineiro, que acontece a cada merge.
+
+---
+
+## GitHub Actions em cinco minutos
+
+O PolicyDesk usa o **GitHub Actions**, o serviço de automação do próprio GitHub. Os conceitos:
+
+| Conceito | O que é | No PolicyDesk |
+| --- | --- | --- |
+| **Workflow** | Um processo automatizado, descrito em um arquivo YAML em `.github/workflows/` | `ci.yml`, `cd.yml`, `codeql.yml` |
+| **Evento** (`on:`) | O que dispara o workflow | Um push, um pull request, um horário, um clique manual |
+| **Job** | Um conjunto de passos que roda em uma máquina | `Build e testes`, `Empacotar`, `Deploy em produção` |
+| **Runner** | A máquina virtual que executa o job, criada do zero e descartada no final | `ubuntu-latest`, já com Docker e Git |
+| **Step** | Um passo dentro do job: um comando ou uma *action* | `dotnet build`, `dotnet test` |
+| **Action** | Um passo pronto e reutilizável, publicado por alguém | `actions/checkout@v4` baixa o código; `actions/setup-dotnet@v4` instala o .NET |
+| **Artefato** | Um arquivo produzido por um job e guardado para os próximos jobs (ou para download) | A API publicada, o bundle de migrations, o relatório de cobertura |
+| **Secret** | Um valor sensível, guardado criptografado pelo GitHub e nunca exibido nos logs | `AZURE_CLIENT_ID`, `DATABASE_CONNECTION_STRING` |
+| **Environment** | Um ambiente de destino (como "produção"), com secrets próprios e regras de proteção | `production`, que só aceita deploy a partir da `main` |
+
+Um workflow mínimo, para fixar a sintaxe:
+
+```yaml
+name: CI
+on:
+  pull_request:            # dispara em todo pull request
+jobs:
+  build:
+    runs-on: ubuntu-latest # a máquina
+    steps:
+      - uses: actions/checkout@v4    # uma action pronta: baixa o código
+      - run: dotnet test             # um comando
+```
+
+---
+
+## O pipeline do PolicyDesk
+
+Ele publica a API em um **Azure App Service Linux no plano F1 (gratuito)**, com um **Azure Database for PostgreSQL Flexible Server**.
 
 Arquivos envolvidos:
 
@@ -17,7 +72,7 @@ Arquivos envolvidos:
 
 ---
 
-## Visão geral
+## Visão geral do fluxo
 
 ```mermaid
 flowchart LR
@@ -115,7 +170,7 @@ Roda no **environment `production`** do GitHub, que guarda os secrets e só acei
 
 O `concurrency: deploy-production` sem cancelamento garante que dois deploys nunca rodem ao mesmo tempo, e que um deploy em andamento não seja interrompido no meio.
 
-**Por que migrar antes de publicar?** A versão nova da API pode depender de colunas novas. A ordem inversa deixaria a API nova no ar, por alguns segundos, com o banco antigo. Em troca, cada migration precisa ser **compatível com a versão anterior** da API, que continua no ar até o deploy terminar. Remover ou renomear uma coluna é feito em duas entregas (*expand/contract*). Mais em [Persistência › Migrations bundle](Persistencia-e-Banco-de-Dados#migrations-bundle-no-deploy).
+**Por que migrar antes de publicar?** A versão nova da API pode depender de colunas novas. A ordem inversa deixaria a API nova no ar, por alguns segundos, com o banco antigo. Em troca, cada migration precisa ser **compatível com a versão anterior** da API, que continua no ar até o deploy terminar. Remover ou renomear uma coluna é feito em duas entregas (*expand/contract*). Mais em [Persistência › Migrations bundle](Persistencia-e-Banco-de-Dados#o-migrations-bundle).
 
 ### Autenticação na Azure com OIDC
 
@@ -249,3 +304,20 @@ Variáveis opcionais: `APP_NAME` (padrão `policydesk-api-rodrigo`), `RESOURCE_G
 3. **Verificação de formatação** no CI, depois de alinhar o código ao `dotnet format`.
 4. **Imagem de contêiner** publicada no GitHub Container Registry, reaproveitando o `docker/Dockerfile`, para rodar a mesma imagem em qualquer nuvem.
 5. **Ambiente de homologação**, com deploy automático a partir da `developer`.
+
+---
+
+## Resumo
+
+- **CI** compila e testa cada mudança; **CD** publica cada versão aprovada, sempre pelo mesmo caminho.
+- O CD reaproveita o CI, gera os artefatos **uma vez** e publica exatamente o que foi testado.
+- O login na Azure usa **OIDC**: nenhuma senha de longa duração fica guardada, e a identidade só pode mexer no Web App.
+- As **migrations** rodam antes de publicar a API, e um **smoke test** confirma que tudo subiu.
+- A infraestrutura é **código** (Bicep), e um único script prepara a Azure e o GitHub.
+
+## Para aprofundar
+
+- Documentação do GitHub Actions: "Understanding GitHub Actions" e "Security hardening with OpenID Connect".
+- Documentação da Azure: "Deploy to App Service using GitHub Actions" e "What is Bicep?".
+- *Continuous Delivery*, Jez Humble e David Farley.
+- *Accelerate*, Nicole Forsgren, Jez Humble e Gene Kim: a pesquisa que relaciona práticas de entrega com o desempenho das equipes.

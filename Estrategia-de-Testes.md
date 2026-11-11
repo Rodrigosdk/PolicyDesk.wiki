@@ -1,12 +1,28 @@
-# Estratégia de Testes
+# Estratégia de testes: confiança para mudar o código
 
-O PolicyDesk tem cerca de **245 métodos de teste** (`[Fact]` e `[Theory]`; os `[Theory]` rodam uma vez por conjunto de dados), distribuídos em quatro projetos. Cada projeto testa uma camada com a ferramenta mais adequada a ela.
-
-Código: `tests/src/`.
+> **Para quem é este artigo:** para quem vai escrever ou manter testes no PolicyDesk, e para quem quer aprender testes automatizados em .NET, de testes unitários a testes com banco de dados real.
+>
+> **Pré-requisitos:** C# básico. O [Modelo de Domínio](Modelo-de-Dominio) e a [Arquitetura](Arquitetura) ajudam a entender o que está sendo testado.
+>
+> **O que você vai aprender:** para que servem testes automatizados, a pirâmide de testes, as ferramentas usadas, como cada camada é testada, como testar com um PostgreSQL de verdade, como controlar o relógio e como medir a cobertura.
 
 ---
 
-## A pirâmide do projeto
+## Para que servem testes automatizados?
+
+Um teste automatizado é um código que executa outro código e confere se o resultado é o esperado. Parece trabalho dobrado, mas ele resolve três problemas reais:
+
+1. **Medo de mudar.** Sem testes, cada alteração pode quebrar algo em outro canto, e você só descobre em produção. Com uma boa suíte, você muda o código e, em segundos, sabe se quebrou algo.
+2. **Documentação que não mente.** Um teste chamado `Deve_LancarValidacao_Quando_SinistroNaoEstiverEmAnalise` descreve uma regra, e, ao contrário de um comentário, ele **falha** se a regra mudar.
+3. **Design melhor.** Código difícil de testar costuma ser código mal dividido. Escrever testes força dependências claras e responsabilidades separadas.
+
+O PolicyDesk tem **mais de 460 testes**, que rodam a cada pull request no CI.
+
+---
+
+## A pirâmide de testes
+
+Nem todo teste custa igual. Um teste que verifica uma regra em uma classe isolada roda em microssegundos. Um teste que sobe a API, um banco de dados e faz uma requisição HTTP leva segundos. A **pirâmide de testes**, ideia popularizada por Mike Cohn, sugere: muitos testes baratos na base, poucos testes caros no topo.
 
 ```mermaid
 flowchart TB
@@ -14,89 +30,40 @@ flowchart TB
         direction TB
         I["<b>Integração (API)</b><br/>92 testes · HTTP real + PostgreSQL real"]
         R["<b>Infraestrutura</b><br/>51 testes · repositórios + PostgreSQL real"]
-        A["<b>Aplicação</b><br/>108 testes · casos de uso + mocks"]
+        A["<b>Aplicação</b><br/>108 testes · casos de uso + dublês"]
         D["<b>Domínio</b><br/>212 testes · entidades e validadores puros"]
     end
     I --- R --- A --- D
 ```
 
-| Projeto | Testa | Dependências externas | Velocidade |
+| Projeto | O que testa | Depende de | Velocidade |
 | --- | --- | --- | --- |
-| `PolicyDesk.Domain.Tests` | Entidades, transições de estado, validadores, exceções | Nenhuma | Milissegundos |
-| `PolicyDesk.Application.Tests` | Orquestração dos casos de uso | Nenhuma (Moq) | Milissegundos |
-| `PolicyDesk.Infrastructure.Tests` | SQL, mapeamentos, filtros, upsert, paginação, check constraints, Unit of Work, configuração | Docker (Testcontainers) | Segundos |
-| `PolicyDesk.Api.IntegrationTests` | Rotas, status HTTP, contrato de erro, idioma das mensagens, concorrência, health check | Docker (Testcontainers) | Segundos |
+| `PolicyDesk.Domain.Tests` | Entidades, transições de estado, validadores, exceções | Nada | Milissegundos |
+| `PolicyDesk.Application.Tests` | A orquestração dos casos de uso | Nada (usa dublês) | Milissegundos |
+| `PolicyDesk.Infrastructure.Tests` | SQL, mapeamentos, filtros, upsert, paginação, check constraints, Unit of Work, configuração | Docker | Segundos |
+| `PolicyDesk.Api.IntegrationTests` | Rotas, status HTTP, contrato de erro, idioma, concorrência, health check | Docker | Segundos |
 
-**A distribuição faz sentido.** As regras de negócio, que são a parte mais crítica e mais variada, estão no domínio, onde os testes são mais baratos. Os testes caros cobrem o que **só pode** ser testado com infraestrutura real: SQL, índices, concorrência, pipeline HTTP.
-
----
-
-## Ferramentas
-
-| Biblioteca | Papel |
-| --- | --- |
-| **xUnit** | Framework de testes |
-| **Shouldly** | Asserções legíveis: `claim.Status.ShouldBe(ClaimStatus.Approved)` |
-| **Moq** | Dublês de teste para as interfaces de repositório |
-| **Bogus** | Dados falsos realistas (nomes, e-mails, valores) |
-| **Testcontainers.PostgreSql** | PostgreSQL descartável em Docker |
-| **Microsoft.AspNetCore.Mvc.Testing** | `WebApplicationFactory`: a API inteira em memória |
-| **Microsoft.Extensions.Diagnostics.Testing** | `FakeLogger` para verificar logs |
-| **Microsoft.Extensions.TimeProvider.Testing** | `FakeTimeProvider`: relógio controlado pelo teste |
-| **coverlet.collector** | Cobertura de código |
+A distribuição faz sentido: as regras de negócio, a parte mais importante e mais variada, ficam no domínio, onde os testes são mais baratos. Os testes caros cobrem só o que **não pode** ser testado de outra forma: SQL de verdade, índices, concorrência, o pipeline HTTP.
 
 ---
 
-## Convenções
+## As ferramentas
 
-### Nomes
+| Biblioteca | O que faz | Exemplo |
+| --- | --- | --- |
+| **xUnit** | O framework: descobre e executa os testes | `[Fact]`, `[Theory]` |
+| **Shouldly** | Asserções que se leem como frases | `claim.Status.ShouldBe(ClaimStatus.Approved)` |
+| **Moq** | Cria **dublês**: objetos falsos que imitam uma interface | Um repositório que "devolve" um sinistro sem banco |
+| **Bogus** | Gera dados falsos realistas | Nomes, e-mails, valores |
+| **Testcontainers** | Sobe um PostgreSQL descartável em Docker durante os testes | Um banco limpo por suíte |
+| **Microsoft.AspNetCore.Mvc.Testing** | Roda a API inteira em memória | `WebApplicationFactory<Program>` |
+| **Microsoft.Extensions.Diagnostics.Testing** | Captura logs para conferir | `FakeLogger` |
+| **Microsoft.Extensions.TimeProvider.Testing** | Um relógio controlado pelo teste | `FakeTimeProvider` |
+| **coverlet.collector** | Mede quais linhas os testes executam | Relatório de cobertura |
 
-```
-Deve_<ResultadoEsperado>_Quando_<Condição>
-```
+### `[Fact]` e `[Theory]`
 
-Exemplos reais:
-
-```
-Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise
-Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir
-Deve_AceitarApenasUmaDecisao_Quando_AprovarENegarAoMesmoTempo
-Deve_RetornarHealthy_Quando_BancoEstiverDisponivel
-```
-
-O `DisplayName = nameof(...)` faz o Test Explorer mostrar exatamente esse nome. Os sublinhados nos nomes de métodos violam a regra `CA1707` do .NET, que por isso é desligada **apenas** para a pasta de testes, no `.editorconfig`:
-
-```ini
-[tests/**.cs]
-dotnet_diagnostic.CA1707.severity = none
-```
-
-### Traits
-
-```csharp
-[Trait("Application", "Claims - Approve")]
-[Trait("Integration", "Claims - Concorrência")]
-[Trait("Domain", "CpfValidator - IsValid")]
-```
-
-Permitem agrupar e filtrar: `dotnet test --filter "Integration=Claims - Concorrência"`.
-
-### Estrutura
-
-**Arrange / Act / Assert**, com os blocos separados por linha em branco. Veja [Design Patterns › Arrange-Act-Assert](Design-Patterns#arrange-act-assert).
-
-### Pastas espelham o código de produção
-
-```
-src/Backend/PolicyDesk.Application/Claims/Approve/ApproveClaimUseCase.cs
-tests/src/PolicyDesk.Application.Tests/Claims/Approve/ApproveClaimUseCaseTests.cs
-```
-
----
-
-## Testes de domínio
-
-Testes puros: sem mocks, sem banco, sem DI.
+No xUnit, um `[Fact]` é um teste sem parâmetros: uma verdade que sempre vale. Um `[Theory]` é um teste com parâmetros, executado uma vez para cada conjunto de dados:
 
 ```csharp
 [Theory(DisplayName = nameof(Deve_SerValido_Quando_CpfForCorreto))]
@@ -110,23 +77,112 @@ public void Deve_SerValido_Quando_CpfForCorreto(string cpf)
 }
 ```
 
-O que cobrem:
-
-- Cada guarda dos construtores (`Claim`, `Policy`, `Policyholder`).
-- Cada transição válida **e inválida** da máquina de estados do sinistro.
-- Normalização e validação de CPF, e-mail e telefone (números locais e internacionais, DDD inexistente, ramal, dígitos de outros alfabetos).
-- `MoneyLimits` (casas decimais e dígitos inteiros) e o saldo da cobertura em `Policy.RegisterClaim`.
-- `BusinessClock`: às 00:00, 01:00 e 02:59 UTC de 11/03, ainda é 10/03 em Brasília; às 03:00 passa a ser 11/03.
-- `FieldLimits` (tamanhos exatos no limite e um caractere acima).
-- O formato da mensagem das exceções.
-
-**`[Theory]` + `[InlineData]`** testam a mesma regra com várias entradas, sem duplicar o método.
+Esse único método vira três testes. Para testar a mesma regra com várias entradas, `[Theory]` evita copiar e colar.
 
 ---
 
-## Testes de aplicação
+## As convenções
 
-Os casos de uso são testados com repositórios simulados. O foco é a **orquestração**: o caso de uso chamou a entidade certa? Confirmou a transação? **Não** confirmou quando houve erro?
+### Nomes que contam a história
+
+```
+Deve_<ResultadoEsperado>_Quando_<Condição>
+```
+
+```
+Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise
+Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir
+Deve_AceitarApenasUmaDecisao_Quando_AprovarENegarAoMesmoTempo
+Deve_RetornarHealthy_Quando_BancoEstiverDisponivel
+```
+
+Quando um teste falha no CI, o nome sozinho já diz qual regra quebrou. O `DisplayName = nameof(...)` faz as ferramentas mostrarem exatamente esse nome.
+
+Os sublinhados nos nomes de métodos violam uma regra de estilo do .NET (CA1707), que por isso é desligada **só** para a pasta de testes, no `.editorconfig`:
+
+```ini
+[tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none
+```
+
+### Traits: etiquetas para filtrar
+
+```csharp
+[Trait("Application", "Claims - Approve")]
+[Trait("Integration", "Claims - Concorrência")]
+```
+
+Permitem rodar um grupo: `dotnet test --filter "Integration=Claims - Concorrência"`.
+
+### Arrange, Act, Assert
+
+Todo teste tem três blocos, separados por uma linha em branco:
+
+```csharp
+public async Task Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise()
+{
+    var claim = ClaimBuilder.Build();                          // Arrange: prepare o cenário
+    claim.StartAnalysis();
+    var (useCase, unitOfWork) = CreateUseCase(claim);
+
+    await useCase.ExecuteAsync(claim.Id);                      // Act: execute a ação
+
+    claim.Status.ShouldBe(ClaimStatus.Approved);               // Assert: confira o resultado
+    claim.ApprovedAt.ShouldNotBeNull();
+    unitOfWork.Verify(work => work.CommitAsync(), Times.Once);
+}
+```
+
+Com esse formato, qualquer pessoa encontra rapidamente o que está sendo testado (o *Act*, normalmente uma linha) e o que se espera.
+
+### As pastas espelham o código
+
+```
+src/Backend/PolicyDesk.Application/Claims/Approve/ApproveClaimUseCase.cs
+tests/src/PolicyDesk.Application.Tests/Claims/Approve/ApproveClaimUseCaseTests.cs
+```
+
+Para achar os testes de uma classe, basta seguir o mesmo caminho.
+
+---
+
+## Camada 1: testes de domínio
+
+São os testes mais simples e mais numerosos: **sem dublês, sem banco, sem injeção de dependência**. Você cria o objeto e chama o método.
+
+Um exemplo simplificado, no estilo dos testes de `ClaimsTests` (o teste real equivalente é `Deve_LancarExcecaoSemAlterar_Quando_AprovarSinistroForaDeAnalise`, que cobre todos os status de uma vez com `[Theory]`):
+
+```csharp
+[Fact]
+public void Deve_LancarRegraDeNegocio_Quando_AprovarSinistroPendente()
+{
+    var claim = ClaimBuilder.Build();
+
+    var exception = Should.Throw<DomainRuleException>(() => claim.Approve());
+
+    exception.Message.ShouldBe(ResourcesMessageException.CLAIM_MUST_BE_IN_ANALYSIS_FOR_APPROVAL);
+}
+```
+
+O que eles cobrem:
+
+- Cada verificação dos construtores de `Claim`, `Policy` e `Policyholder`.
+- Cada transição válida **e cada transição inválida** da máquina de estados do sinistro.
+- A validação e a normalização de CPF, e-mail e telefone, inclusive os casos difíceis: DDD inexistente, ramal, dígitos de outros alfabetos.
+- `FieldLimits` (exatamente no limite e um caractere acima) e `MoneyLimits` (casas decimais e dígitos inteiros).
+- O saldo da cobertura em `Policy.RegisterClaim`.
+- O `BusinessClock`: à meia-noite, à 1h e às 2h59 em UTC do dia 11/03, ainda é dia 10/03 em Brasília; às 3h passa a ser dia 11.
+- O formato da mensagem das exceções.
+
+Essa é a camada que dá mais segurança por segundo de execução. Se uma regra de negócio pode ser testada aqui, ela **deve** ser testada aqui.
+
+---
+
+## Camada 2: testes de aplicação
+
+Os casos de uso dependem de repositórios, que dependem de banco. Para testá-los sem banco, os repositórios são substituídos por **dublês** (*test doubles*), objetos falsos que imitam a interface.
+
+O foco é a **orquestração**: o caso de uso buscou a entidade certa? Chamou o método certo? Confirmou a gravação? E, tão importante quanto: **não** confirmou quando deu erro?
 
 ```csharp
 [Fact(DisplayName = nameof(Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir))]
@@ -141,54 +197,67 @@ public async Task Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir
 }
 ```
 
-Como os casos de uso são `internal`, o projeto de aplicação declara:
+A última linha usa o Moq para conferir que `CommitAsync` **nunca** foi chamado. Esse tipo de verificação pega um defeito sutil: um caso de uso que grava dados mesmo quando deveria ter abortado.
+
+### Como os testes enxergam classes `internal`
+
+Os casos de uso são `internal`: invisíveis fora do projeto `Application`. Para os testes conseguirem criá-los, o projeto declara:
 
 ```csharp
 [assembly: InternalsVisibleTo("PolicyDesk.Application.Tests")]
 ```
 
-As implementações continuam invisíveis para a API e para outros projetos, mas os testes conseguem instanciá-las diretamente.
+A API e os outros projetos continuam sem enxergar as implementações; só o projeto de testes ganha acesso.
 
 ---
 
-## Testes de infraestrutura
+## Camada 3: testes de infraestrutura, com um banco de verdade
 
-Executam os repositórios contra um **PostgreSQL real**, criado pelo Testcontainers.
+Algumas coisas **não podem** ser testadas com dublês: um `ON CONFLICT` do PostgreSQL, um índice parcial, a coluna `xmin`, uma check constraint. Um banco em memória não tem esses recursos, e um teste que passasse nele não provaria nada.
+
+O **Testcontainers** resolve isso: ele sobe um PostgreSQL de verdade em um contêiner Docker, só para os testes, e o descarta no final.
 
 ```csharp
 public sealed class PostgreSqlInfrastructureFixture : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _database = new PostgreSqlBuilder("postgres:16-alpine")
         .WithDatabase("policydesk_infrastructure_tests")
+        .WithUsername("policydesk")
+        .WithPassword("test-password")
         .Build();
 
     public async Task InitializeAsync()
     {
         await _database.StartAsync();
         await using var dbContext = CreateDbContext();
-        await dbContext.Database.MigrateAsync();   // aplica as migrations reais
+        await dbContext.Database.MigrateAsync();
     }
 
     internal async Task<PolicyDeskDbContext> CreateCleanDbContextAsync()
     {
         var dbContext = CreateDbContext();
-        await dbContext.Database.ExecuteSqlRawAsync("TRUNCATE TABLE policies, policyholders CASCADE;");
+        await dbContext.Database.ExecuteSqlRawAsync(
+            "TRUNCATE TABLE policies, policyholders CASCADE;");
+
         return dbContext;
     }
 }
 ```
 
-Pontos importantes:
+Como funciona:
 
-- **As migrations reais são aplicadas.** Os testes validam o esquema que vai para produção, não um esquema gerado de outra forma.
-- **`TRUNCATE ... CASCADE`** limpa o estado entre testes; o `CASCADE` alcança `claims` pela FK.
-- O que só pode ser testado aqui: o `ON CONFLICT` do upsert, o índice parcial de e-mail, o filtro de soft delete, o `xmin`, a tradução de exceções do `UnitOfWork`, a validação de configuração na inicialização.
+- Uma **fixture** é um recurso compartilhado entre vários testes. Subir um contêiner leva alguns segundos, então ele sobe **uma vez** por suíte, e não uma vez por teste.
+- `IAsyncLifetime` dá ao xUnit os ganchos de início (`InitializeAsync`) e fim (`DisposeAsync`).
+- **As migrations reais são aplicadas.** Os testes validam o esquema que vai para produção, e não um esquema gerado de outra forma.
+- **Cada teste começa limpo.** O `TRUNCATE ... CASCADE` apaga os dados; o `CASCADE` alcança a tabela `claims` pela chave estrangeira.
+
+O que só é testado aqui: o upsert com `ON CONFLICT`, o índice parcial de e-mail, o filtro de soft delete, a concorrência com `xmin`, as check constraints, a paginação, a tradução de exceções do `UnitOfWork` e a validação da configuração na subida.
 
 ---
 
-## Testes de integração da API
+## Camada 4: testes de integração da API
 
-A aplicação inteira roda em memória com `WebApplicationFactory<Program>`, apontada para um PostgreSQL do Testcontainers:
+O topo da pirâmide: a aplicação **inteira**, de verdade, recebendo requisições HTTP. O `WebApplicationFactory<Program>` sobe a API em memória, sem abrir porta de rede, apontada para um PostgreSQL do Testcontainers:
 
 ```csharp
 public class PolicyDeskApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
@@ -210,29 +279,15 @@ public class PolicyDeskApplicationFactory : WebApplicationFactory<Program>, IAsy
 }
 ```
 
-Com o ambiente `Testing` (diferente de `Production`), o `Program.cs` aplica as migrations ao subir.
-
-### Relógio controlado
-
-A fábrica troca o `TimeProvider` por um `FakeTimeProvider` (`Clock`), iniciado em uma data fixa. Como o `BusinessClock` é calculado a partir dele, os testes escolhem a hora. As datas de referência ficam no `BusinessClockBuilder`:
-
-```csharp
-public static readonly DateTimeOffset DefaultUtcNow = new(2026, 3, 10, 15, 0, 0, TimeSpan.Zero);
-public static readonly DateOnly DefaultToday = new(2026, 3, 10);
-public static readonly DateTimeOffset LateEveningUtcNow = new(2026, 3, 11, 1, 0, 0, TimeSpan.Zero); // 22h de 10/03 em Brasília
-```
-
-Um teste que precisa da noite em Brasília avança o relógio da aplicação:
-
-```csharp
-Factory.Clock.AdjustTime(BusinessClockBuilder.LateEveningUtcNow);
-```
-
-É assim que os cenários de fuso horário viram testes reproduzíveis: às 22h em Brasília, um sinistro com data de amanhã é recusado e um segurado com apólice que termina hoje não pode ser inativado. Nenhum teste depende da hora em que roda, e as datas são fixas (`DateOnly`), não `DateTime.UtcNow.Date`.
+- O ambiente `Testing` não é `Production`, então o `Program.cs` aplica as migrations ao subir.
+- A connection string é trocada pela do contêiner.
+- O relógio do sistema é trocado por um relógio controlado (veja abaixo).
 
 A fábrica também fixa a cultura `pt-BR` nas threads de teste, para que as mensagens comparadas sejam sempre as mesmas, em qualquer máquina.
 
 ### Classes base em camadas
+
+Para testar um sinistro, é preciso antes ter um segurado e uma apólice. Para não repetir essa preparação em todo teste, as classes base acumulam ajudantes:
 
 ```mermaid
 classDiagram
@@ -255,9 +310,11 @@ classDiagram
     }
 ```
 
-Cada nível adiciona ajudantes para preparar o cenário **pela própria API**. Um teste de sinistro chama `RegisterClaimForNewPolicy()`, que cadastra um segurado, emite uma apólice e abre um sinistro, tudo via HTTP.
+Um teste de sinistro chama `RegisterClaimForNewPolicy()`, que cadastra um segurado, emite uma apólice e abre um sinistro, **tudo pela própria API**, como um cliente real faria.
 
-### Testes de concorrência
+### Testando concorrência
+
+Como testar que duas decisões simultâneas não são ambas aceitas? Disparando as duas ao mesmo tempo:
 
 ```csharp
 var responses = await Task.WhenAll(
@@ -267,9 +324,11 @@ var responses = await Task.WhenAll(
 responses.Count(r => r.StatusCode == HttpStatusCode.NoContent).ShouldBe(1);
 ```
 
-O teste **não** exige um status específico para a requisição perdedora: dependendo do momento, ela recebe `409` (as duas leram o mesmo estado e gravaram juntas) ou `400` (a outra já tinha gravado quando esta leu). O que o teste garante é a **invariante**: nunca as duas são aceitas.
+Repare que o teste **não exige** um status específico para a requisição que perde. Dependendo do momento exato, ela recebe `409` (as duas leram o mesmo estado e gravaram juntas) ou `400` (a outra já tinha gravado quando esta leu). O que o teste garante é a **regra**: nunca as duas são aceitas. Testes de concorrência que exigem uma ordem exata ficam instáveis ("flaky"), passando e falhando sem motivo aparente.
 
-### Substituindo serviços
+### Substituindo uma peça
+
+Alguns cenários são difíceis de provocar de verdade, como um conflito garantido ou um erro inesperado. Para esses, o teste troca um serviço por uma versão "sabotada":
 
 ```csharp
 var client = Factory
@@ -278,59 +337,136 @@ var client = Factory
     .CreateClient();
 ```
 
-Útil para forçar cenários difíceis de reproduzir, como um conflito garantido ou uma exceção inesperada (para testar o 500).
+O `ClaimConcurrencyTests` usa essa técnica para forçar um conflito, e o `ErrorResponseTests` a usa (com um caso de uso que lança uma exceção) para provar que um erro inesperado vira um `500` com a mensagem genérica e o `traceId`.
 
 ---
 
-## Utilitários compartilhados (`CommonTestUtilities`)
+## Controlando o tempo
 
-| Pasta | Conteúdo | Padrão |
+Testes que dependem de `DateTime.Now` são um pesadelo: passam de dia e falham à noite, ou passam hoje e falham no ano que vem. O PolicyDesk evita isso com duas técnicas.
+
+**1. Datas fixas.** Os testes nunca usam `DateTime.UtcNow.Date`. Eles usam datas de referência, definidas em um só lugar:
+
+```csharp
+public static class BusinessClockBuilder
+{
+    public static readonly DateTimeOffset DefaultUtcNow = new(2026, 3, 10, 15, 0, 0, TimeSpan.Zero);
+    public static readonly DateOnly DefaultToday = new(2026, 3, 10);
+    public static readonly DateTimeOffset LateEveningUtcNow = new(2026, 3, 11, 1, 0, 0, TimeSpan.Zero); // 22h de 10/03 em Brasília
+}
+```
+
+**2. Um relógio controlado.** Como o sistema lê o tempo por um `TimeProvider` injetado (veja [Modelo de Domínio › BusinessClock](Modelo-de-Dominio#o-relógio-de-negócio-businessclock)), os testes de integração trocam o relógio real por um `FakeTimeProvider`, que começa em uma data fixa. Para testar o que acontece à noite em Brasília:
+
+```csharp
+Factory.Clock.AdjustTime(BusinessClockBuilder.LateEveningUtcNow);
+```
+
+É assim que cenários como "às 22h em Brasília, um sinistro com a data de amanhã é recusado" viram testes reproduzíveis, que dão o mesmo resultado a qualquer hora em que rodem.
+
+---
+
+## Utilitários compartilhados
+
+O projeto `CommonTestUtilities` reúne o que todos os projetos de teste usam:
+
+| Pasta | Conteúdo | Para quê |
 | --- | --- | --- |
-| `Entities/` | `ClaimBuilder`, `PolicyBuilder`, `PolicyholderBuilder` | Test Data Builder, Object Mother |
-| `Requests/` | `Request*JsonBuilder`, `CpfGenerator`, `BirthDateGenerator`, `PhoneGenerator` (números com DDDs válidos) | Test Data Builder |
-| `Time/` | `BusinessClockBuilder` | Test Data Builder |
-| `Repositories/` | `*RepositoryBuilder`, `UnitOfWorkBuilder` | Fluent Mock Builder |
+| `Entities/` | `ClaimBuilder`, `PolicyBuilder`, `PolicyholderBuilder` | Criar entidades válidas com uma linha |
+| `Requests/` | `Request*JsonBuilder`, `CpfGenerator`, `BirthDateGenerator`, `PhoneGenerator` | Criar requisições válidas, com CPFs e telefones que passam na validação |
+| `Repositories/` | `*RepositoryBuilder`, `UnitOfWorkBuilder` | Configurar dublês de repositório de forma legível |
+| `Time/` | `BusinessClockBuilder` | As datas de referência |
 
-Detalhes em [Design Patterns › Testes](Design-Patterns#test-data-builder).
+A ideia central é o **Test Data Builder**: cada builder cria um objeto **válido** com valores padrão, e o teste sobrescreve **só o que importa para ele**. Um teste sobre o valor do sinistro escreve `RequestClaimJsonBuilder.Build(amount: 100)`, e não precisa se preocupar com descrição e data. Assim, cada teste mostra só o que é relevante. Detalhes em [Design Patterns › Test Data Builder](Design-Patterns#test-data-builder).
 
 ---
 
-## Executando
+## Rodando os testes
 
 ```bash
-# Tudo (Docker precisa estar rodando)
+# Todos (o Docker precisa estar rodando)
 dotnet test
 
-# Só os testes rápidos, sem Docker
+# Só os rápidos, sem Docker
 dotnet test tests/src/PolicyDesk.Domain.Tests
 dotnet test tests/src/PolicyDesk.Application.Tests
 
-# Por nome
+# Pelo nome
 dotnet test --filter "FullyQualifiedName~Concurrency"
 
-# Por trait
+# Por etiqueta
 dotnet test --filter "Application=Claims - Approve"
+```
 
-# Cobertura (gera coverage.cobertura.xml em TestResults/)
+---
+
+## Cobertura de código
+
+**Cobertura** é a porcentagem do código que os testes executam. Ela é medida pelo **coverlet**, presente nos quatro projetos de teste.
+
+```bash
 dotnet test --collect:"XPlat Code Coverage"
 ```
 
-No CI, a cobertura é consolidada pelo ReportGenerator e aparece no resumo de cada execução do GitHub Actions (ver [CI/CD e Deploy](CI-CD-e-Deploy)). Para visualizar localmente em HTML:
+Cada projeto gera um arquivo `coverage.cobertura.xml` em `TestResults/`. Para ver um relatório em HTML:
 
 ```bash
 dotnet tool install --global dotnet-reportgenerator-globaltool
 reportgenerator -reports:"tests/**/coverage.cobertura.xml" -targetdir:coverage-report
 ```
 
+No CI, o mesmo relatório é gerado automaticamente: a tabela aparece no resumo de cada execução do GitHub Actions, e o HTML completo fica no artefato `test-results`. Veja [CI/CD e Deploy](CI-CD-e-Deploy#ci-ciyml).
+
+Os números de referência, por camada:
+
+| Assembly | Linhas cobertas |
+| --- | --- |
+| Domain | 100% |
+| Communication | 100% |
+| Application | 98% |
+| Infrastructure | 97,9% |
+| Exception | 92,1% |
+| Api | 54,4% |
+| **Total** | **83,6%** |
+
+### Como interpretar a cobertura
+
+Cobertura é um bom **alarme**, mas um péssimo **objetivo**:
+
+- **Baixa cobertura** mostra código que nenhum teste executa. Isso vale investigar.
+- **Alta cobertura não prova que os testes são bons.** Um teste que chama um método sem conferir nada aumenta a cobertura e não protege nada.
+- **A Api tem cobertura menor** porque inclui código gerado pelo compilador (logs, expressões regulares, OpenAPI) e caminhos que só existem em Development, como o Swagger.
+
+Use a cobertura para encontrar regras sem teste, e não como meta a ser batida.
+
 ---
 
 ## Checklist para um novo teste
 
-- [ ] Está no projeto da camada que contém a lógica testada?
+- [ ] Está no projeto da camada que contém a lógica testada? (Regra de negócio → Domain.Tests.)
 - [ ] O nome segue `Deve_..._Quando_...`?
 - [ ] Tem `DisplayName` e `Trait`?
 - [ ] Usa os builders, sobrescrevendo só o que importa?
-- [ ] Nos casos de uso: verifica que o `CommitAsync` **não** é chamado nos caminhos de erro?
-- [ ] Usa datas fixas e o `FakeTimeProvider`, em vez de `DateTime.UtcNow`?
+- [ ] Nos casos de uso, confere que o `CommitAsync` **não** é chamado nos caminhos de erro?
 - [ ] Testa o caminho feliz **e** cada caminho de erro relevante?
+- [ ] Usa datas fixas e o `FakeTimeProvider`, em vez de `DateTime.UtcNow`?
 - [ ] Se depende de comportamento do banco, está em `Infrastructure.Tests` ou `Api.IntegrationTests`?
+
+---
+
+## Resumo
+
+- Testes dão **confiança para mudar**, documentam regras e melhoram o design.
+- A **pirâmide**: muitos testes de domínio (baratos), poucos testes de integração (caros).
+- Casos de uso são testados com **dublês**, com foco na orquestração e no "não gravou quando deu erro".
+- O **Testcontainers** dá um PostgreSQL de verdade para o que só um banco real prova.
+- O **relógio é controlado** pelo teste; nenhuma data depende do dia em que o teste roda.
+- **Builders** deixam cada teste mostrar só o que importa.
+
+## Para aprofundar
+
+- *Unit Testing: Principles, Practices, and Patterns*, Vladimir Khorikov.
+- *Growing Object-Oriented Software, Guided by Tests*, Steve Freeman e Nat Pryce.
+- "The Practical Test Pyramid", artigo de Ham Vocke no site de Martin Fowler.
+- Documentação do Testcontainers para .NET.
+- Próximo artigo sugerido: [Tutorial: Nova Funcionalidade](Tutorial-Nova-Funcionalidade).

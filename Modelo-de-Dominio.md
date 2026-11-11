@@ -1,12 +1,58 @@
-# Modelo de Domínio
+# Modelo de domínio: entidades que protegem as próprias regras
 
-O domínio é a parte do código que fala a língua do negócio. No PolicyDesk, ele é um **modelo rico**: as entidades não são só sacos de dados, elas **protegem as próprias regras**.
+> **Para quem é este artigo:** para quem quer entender onde as regras de negócio vivem no código, e para quem estuda modelagem orientada a objetos e DDD.
+>
+> **Pré-requisitos:** [Entendendo o negócio](Visao-Geral-do-Negocio) e noções de classes em C#. Termos como `private set` e construtor são explicados quando aparecem.
+>
+> **O que você vai aprender:** o que é um modelo de domínio "rico", como uma classe garante que nunca existe em estado inválido, como funciona uma máquina de estados em código, como validar CPF, telefone e dinheiro, e como o sistema decide que dia é hoje.
 
 Código: `src/Backend/PolicyDesk.Domain/`.
 
 ---
 
-## A classe base `Entity`
+## O problema: dados sem dono
+
+Imagine uma classe de sinistro escrita do jeito mais simples possível:
+
+```csharp
+public class Claim
+{
+    public decimal Amount { get; set; }
+    public string Status { get; set; }
+}
+```
+
+Qualquer parte do sistema pode fazer `claim.Status = "Paid"`. Nada impede pagar um sinistro que nunca foi aprovado, ou criar um sinistro com valor negativo. As regras existem, mas ficam espalhadas em serviços, controllers e validadores, e basta um lugar esquecer de verificar para o dado ficar inconsistente.
+
+Esse estilo tem nome: **modelo anêmico** (*Anemic Domain Model*). As classes têm dados, mas nenhum comportamento, como um corpo sem sangue.
+
+O PolicyDesk usa o oposto, um **modelo rico**: cada entidade é dona dos próprios dados e só deixa que eles mudem por métodos que conferem as regras. Este artigo mostra como.
+
+---
+
+## Três técnicas que fazem uma entidade se proteger
+
+Antes de ver as entidades, vale conhecer as ferramentas do C# que elas usam.
+
+**1. `private set`: ninguém de fora altera.**
+
+```csharp
+public ClaimStatus Status { get; private set; } = ClaimStatus.Pending;
+```
+
+Qualquer código pode **ler** `claim.Status`, mas só a própria classe `Claim` pode **mudar**. Tentar `claim.Status = ClaimStatus.Paid` em outro arquivo é um erro de compilação.
+
+**2. O construtor valida tudo.** A única forma de criar um `Claim` é pelo construtor, e ele recusa dados inválidos lançando uma exceção. Se o objeto foi criado, ele é válido. Esse princípio se chama **Always-Valid Entity** (entidade sempre válida).
+
+**3. Métodos com nomes do negócio.** Em vez de `Status = X`, a entidade oferece `Approve()`, `Deny(motivo)`, `RegisterPayment()`. Cada método confere se a mudança é permitida antes de fazê-la.
+
+Juntas, essas três técnicas garantem que nenhuma regra possa ser contornada, nem por engano.
+
+---
+
+## A base de tudo: `Entity`
+
+Todas as entidades herdam de uma classe base:
 
 ```csharp
 public abstract class Entity
@@ -17,21 +63,38 @@ public abstract class Entity
 }
 ```
 
-Pontos a observar:
+Cada linha tem uma decisão por trás:
 
-- **O Id nasce com a entidade**, gerado pela aplicação, e não pelo banco. A entidade é identificável antes de ser salva, então o caso de uso pode logar `claim.Id` ou devolvê-lo sem esperar o `INSERT`. No mapeamento isso aparece como `ValueGeneratedNever()`.
-- **`set` privado em `Id` e `CreatedAt`**: ninguém de fora altera a identidade ou a data de criação.
-- **`UpdatedAt` é `protected set`**: só as entidades filhas registram alterações, dentro dos próprios métodos de negócio.
-- **Instantes em UTC**, sempre. O fuso de exibição é responsabilidade de quem consome a API.
-- **Datas de calendário são `DateOnly`** (`BirthDate`, `StartDate`, `EndDate`, `OccurredOn`). Um dia não tem horário nem fuso, então o tipo não deixa espaço para um `.Date` esquecido.
+- **O `Id` nasce com o objeto**, gerado pela aplicação (`Guid.NewGuid()`), e não pelo banco. Um GUID é um identificador de 128 bits praticamente impossível de repetir. A vantagem: o objeto já tem identidade antes de ser salvo, então o código pode devolver o `id` na resposta ou registrá-lo no log sem esperar o banco.
+- **`Id` e `CreatedAt` têm `private set`**: depois de criados, nunca mudam.
+- **`UpdatedAt` tem `protected set`**: só as classes filhas podem alterá-lo, dentro dos seus métodos de negócio.
+- **Instantes ficam em UTC**, o horário de referência mundial. Converter para o horário local é trabalho de quem exibe a informação.
 
-A pasta se chama `SeedWorks`, termo popularizado pelo guia *.NET Microservices: Architecture for Containerized .NET Applications* (Microsoft) para o "código-semente" reaproveitado por todas as entidades. É uma aplicação do padrão **Layer Supertype** (Fowler). Veja [Design Patterns](Design-Patterns#entity-e-layer-supertype).
+A pasta onde essa classe mora se chama `SeedWorks` ("código-semente"), um nome popularizado por um guia de arquitetura da Microsoft. O padrão de ter uma classe base com o que é comum a todas as entidades se chama **Layer Supertype**. Veja [Design Patterns › Entity e Layer Supertype](Design-Patterns#entity-e-layer-supertype).
+
+### Instante ou data? `DateTime` e `DateOnly`
+
+O domínio usa dois tipos diferentes para tempo, e a diferença importa:
+
+| Tipo | Representa | Exemplo | Usado em |
+| --- | --- | --- | --- |
+| `DateTime` (em UTC) | Um **instante**: um ponto exato no tempo | 15/10/2026 às 14:22:10 UTC | `CreatedAt`, `ApprovedAt`, `PaidAt` |
+| `DateOnly` | Uma **data de calendário**: um dia, sem horário nem fuso | 15/10/2026 | `BirthDate`, `StartDate`, `EndDate`, `OccurredOn` |
+
+Uma data de nascimento não tem horário. Se ela fosse um `DateTime`, alguém poderia gravar "10/05/1990 às 23h em Brasília", que em UTC já é dia 11, e a data mudaria de dia sem ninguém perceber. Com `DateOnly`, esse erro simplesmente não pode acontecer.
 
 ---
 
 ## O relógio de negócio: `BusinessClock`
 
-"Hoje" depende de onde se está. Entre 21h e meia-noite no horário de Brasília, em UTC já é o dia seguinte. Se as regras de data usassem o dia em UTC, um sinistro com a data de amanhã seria aceito nesse intervalo.
+Três regras perguntam "que dia é hoje?": a data de nascimento e a data de ocorrência não podem ser futuras, e um segurado com apólice em vigor hoje não pode ser inativado.
+
+A resposta óbvia, `DateTime.UtcNow`, tem dois problemas:
+
+1. **O dia em UTC não é o dia em Brasília.** Às 22h do dia 10 em Brasília, em UTC já é dia 11. Nesse horário, um sinistro com a data de amanhã seria aceito.
+2. **Não dá para testar.** Para testar o que acontece às 22h, o teste teria de rodar às 22h.
+
+A solução é tratar o tempo como uma **dependência** que o código recebe, em vez de algo que ele busca sozinho:
 
 ```csharp
 public sealed class BusinessClock(TimeProvider timeProvider, TimeZoneInfo timeZone)
@@ -42,99 +105,90 @@ public sealed class BusinessClock(TimeProvider timeProvider, TimeZoneInfo timeZo
 }
 ```
 
-- O fuso vem da configuração `Business:TimeZone` (`America/Sao_Paulo`), validada na inicialização.
-- O `TimeProvider` é injetado. Nos testes ele vira um `FakeTimeProvider`, e "22h em Brasília" passa a ser um cenário reproduzível, que não depende da hora em que o teste roda.
-- **Quem decide que dia é hoje é o caso de uso.** As entidades e os repositórios recebem `today` como parâmetro (`new Policyholder(..., clock.Today)`, `HasActiveOrFuturePolicyAsync(id, today)`). O domínio continua puro: não consulta relógio nenhum.
+- O **`TimeProvider`** é a abstração de tempo do próprio .NET. Em produção, ele lê o relógio do sistema. Nos testes, é trocado por um `FakeTimeProvider`, que marca a hora que o teste quiser.
+- O **`TimeZoneInfo`** vem da configuração `Business:TimeZone` (`America/Sao_Paulo`).
+- **`Today`** pega o instante atual, converte para o fuso de negócio e devolve só a data.
 
-Usam `BusinessClock.Today`: a data de ocorrência futura do sinistro, a data de nascimento futura do segurado e a verificação de apólice vigente ou futura na inativação. Os instantes (`CreatedAt`, `ApprovedAt`...) continuam em `DateTime.UtcNow`, porque nenhuma regra depende deles.
+Um detalhe de design: **as entidades não recebem o relógio**. É o caso de uso que pergunta `clock.Today` e passa o resultado como parâmetro: `new Policyholder(..., today)`. Assim, a entidade continua simples e testável, sem depender de nada externo. Os instantes (`CreatedAt`, `ApprovedAt`...) continuam usando `DateTime.UtcNow`, porque nenhuma regra depende deles.
 
 ---
 
-## Entidades
+## As entidades
 
-### `Claim` (Sinistro)
+### `Claim`: o sinistro e sua máquina de estados
+
+O sinistro é a entidade mais interessante, porque tem um ciclo de vida. Veja o construtor:
 
 ```csharp
-public class Claim : Entity
+public Claim(Guid policyId, string description, decimal amount, DateOnly occurredOn)
 {
-    public Claim(Guid policyId, string description, decimal amount, DateOnly occurredOn)
-    {
-        if (policyId == Guid.Empty)
-            throw new DomainRuleException(ResourcesMessageException.POLICY_REQUIRED);
-        if (string.IsNullOrWhiteSpace(description))
-            throw new DomainRuleException(ResourcesMessageException.DESCRIPTION_REQUIRED);
-        if (FieldLimits.Exceeds(description, FieldLimits.Description))
-            throw new DomainRuleException(FieldLimits.DescriptionTooLong);
-        if (amount <= 0)
-            throw new DomainRuleException(ResourcesMessageException.CLAIM_AMOUNT_MUST_BE_POSITIVE);
-        if (!MoneyLimits.IsValid(amount))
-            throw new DomainRuleException(MoneyLimits.ClaimAmountInvalidPrecision);
-        if (occurredOn == default)
-            throw new DomainRuleException(ResourcesMessageException.CLAIM_OCCURRENCE_DATE_REQUIRED);
+    if (policyId == Guid.Empty)
+        throw new DomainRuleException(ResourcesMessageException.POLICY_REQUIRED);
+    if (string.IsNullOrWhiteSpace(description))
+        throw new DomainRuleException(ResourcesMessageException.DESCRIPTION_REQUIRED);
+    if (FieldLimits.Exceeds(description, FieldLimits.Description))
+        throw new DomainRuleException(FieldLimits.DescriptionTooLong);
+    if (amount <= 0)
+        throw new DomainRuleException(ResourcesMessageException.CLAIM_AMOUNT_MUST_BE_POSITIVE);
+    if (!MoneyLimits.IsValid(amount))
+        throw new DomainRuleException(MoneyLimits.ClaimAmountInvalidPrecision);
+    if (occurredOn == default)
+        throw new DomainRuleException(ResourcesMessageException.CLAIM_OCCURRENCE_DATE_REQUIRED);
 
-        PolicyId = policyId;
-        Description = description.Trim();
-        Amount = amount;
-        OccurredOn = occurredOn;
-    }
-
-    private Claim() { }   // usado pelo EF Core
-
-    public ClaimStatus Status { get; private set; } = ClaimStatus.Pending;
-    // ...
-
-    public void Approve()
-    {
-        EnsureStatus(ClaimStatus.InAnalysis, ResourcesMessageException.CLAIM_MUST_BE_IN_ANALYSIS_FOR_APPROVAL);
-
-        Status = ClaimStatus.Approved;
-        ApprovedAt = DateTime.UtcNow;
-        UpdatedAt = ApprovedAt;
-    }
-
-    private void EnsureStatus(ClaimStatus expected, string error)
-    {
-        if (Status != expected)
-            throw new DomainRuleException(error);
-    }
+    PolicyId = policyId;
+    Description = description.Trim();
+    Amount = amount;
+    OccurredOn = occurredOn;
 }
 ```
 
-| Propriedade | Tipo | Observação |
-| --- | --- | --- |
-| `PolicyId` | `Guid` | Apólice a que pertence |
-| `Description` | `string` | Até 500 caracteres, sem espaços nas pontas |
-| `Amount` | `decimal` | Maior que zero, até 2 casas decimais |
-| `OccurredOn` | `DateOnly` | Coluna `date` |
-| `Status` | `ClaimStatus` | Começa em `Pending` |
-| `ApprovedAt` | `DateTime?` | Preenchido em `Approve()` |
-| `DenialReason` | `string?` | Preenchido em `Deny()`, até 1000 caracteres |
-| `PaidAt` | `DateTime?` | Preenchido em `RegisterPayment()` |
+Repare no formato: uma verificação por linha, cada uma saindo imediatamente com um erro (`throw`). Essas verificações se chamam **guard clauses** ("cláusulas de guarda"). Só depois de todas passarem, o objeto é preenchido. O resultado: não existe um `Claim` com valor negativo ou sem descrição em lugar nenhum do sistema.
 
-**Métodos de transição**
+Agora, as mudanças de estado:
 
-| Método | Exige status | Novo status | Efeitos |
+```csharp
+public void Approve()
+{
+    EnsureStatus(ClaimStatus.InAnalysis, ResourcesMessageException.CLAIM_MUST_BE_IN_ANALYSIS_FOR_APPROVAL);
+
+    Status = ClaimStatus.Approved;
+    ApprovedAt = DateTime.UtcNow;
+    UpdatedAt = ApprovedAt;
+}
+
+private void EnsureStatus(ClaimStatus expected, string error)
+{
+    if (Status != expected)
+        throw new DomainRuleException(error);
+}
+```
+
+`Approve()` primeiro confere se o sinistro está em análise. Se não estiver, lança um erro com a mensagem "Somente sinistros em análise podem ser aprovados". Se estiver, muda o status e registra quando.
+
+| Método | Só funciona a partir de | Leva para | Também registra |
 | --- | --- | --- | --- |
 | `StartAnalysis()` | `Pending` | `InAnalysis` | `UpdatedAt` |
-| `Approve()` | `InAnalysis` | `Approved` | `ApprovedAt`, `UpdatedAt` |
-| `Deny(reason)` | `InAnalysis` | `Denied` | `DenialReason`, `UpdatedAt` |
-| `RegisterPayment()` | `Approved` | `Paid` | `PaidAt`, `UpdatedAt` |
+| `Approve()` | `InAnalysis` | `Approved` | `ApprovedAt` |
+| `Deny(reason)` | `InAnalysis` | `Denied` | `DenialReason` (obrigatório, até 1000 caracteres) |
+| `RegisterPayment()` | `Approved` | `Paid` | `PaidAt` |
 
-> 💡 **Para estudo**: repare que **não existe** `claim.Status = ClaimStatus.Paid` em lugar nenhum fora da entidade. O setter é privado. A única forma de chegar a `Paid` é chamando `RegisterPayment()`, que só funciona a partir de `Approved`. A máquina de estados é garantida pelo compilador, não pela disciplina do programador.
+Isso é uma **máquina de estados**: um conjunto de estados possíveis e as transições permitidas entre eles. Compare a tabela com o diagrama em [Entendendo o negócio](Visao-Geral-do-Negocio#os-ciclos-de-vida): cada seta virou um método.
 
-### `Policy` (Apólice)
+> 💡 **Para estudar:** procure no projeto inteiro por `Status = ClaimStatus`. Só aparece dentro de `Claim.cs`. A única forma de chegar a `Paid` é chamar `RegisterPayment()`, que só funciona a partir de `Approved`. A regra não depende da disciplina de quem programa; o **compilador** a garante.
+
+### `Policy`: a apólice
 
 | Propriedade | Regra |
 | --- | --- |
 | `PolicyholderId` | Obrigatório |
 | `Description` | Obrigatória, até 500 caracteres |
-| `CoverageAmount` | > 0, até 2 casas decimais |
-| `PremiumAmount` | > 0, até 2 casas decimais |
-| `StartDate`, `EndDate` | `DateOnly`, obrigatórias, `EndDate > StartDate` |
-| `Status` | `Active` ao nascer |
-| `CancelledAt` | Preenchido em `Cancel()` |
+| `CoverageAmount` | Maior que zero, até 2 casas decimais |
+| `PremiumAmount` | Maior que zero, até 2 casas decimais |
+| `StartDate`, `EndDate` | `DateOnly`, obrigatórias, e o fim depois do início |
+| `Status` | Nasce `Active` |
+| `CancelledAt` | Preenchido ao cancelar |
 
-Comportamentos:
+A apólice responde perguntas e protege duas operações:
 
 ```csharp
 public bool IsCancelled => Status == PolicyStatus.Cancelled;
@@ -160,11 +214,11 @@ public void Cancel()
 }
 ```
 
-`IsInForce` é uma **pergunta de negócio** feita à entidade. O caso de uso de sinistro não reimplementa a comparação de datas; ele pergunta à apólice se ela cobre a data. Esse é o princípio **Tell, Don't Ask** aplicado a consultas: o conhecimento sobre vigência mora com os dados de vigência.
+**`IsInForce`** é uma pergunta de negócio feita à entidade: "você cobre esta data?". O caso de uso de sinistro não compara datas por conta própria; ele pergunta à apólice. O conhecimento sobre vigência mora junto com os dados de vigência. Esse princípio se chama **Tell, Don't Ask** ("mande, não pergunte"): em vez de pegar os dados de um objeto e decidir do lado de fora, peça ao objeto que decida.
 
-`RegisterClaim` guarda a regra do **saldo da cobertura**: a soma dos sinistros comprometidos (os que não foram negados) mais o novo valor não pode passar da cobertura. O caso de uso só busca a soma no repositório (`SumCommittedAmountAsync`) e entrega à apólice. Tocar `UpdatedAt` é intencional: muda a versão da apólice no banco, e dois cadastros simultâneos que estourariam a cobertura juntos não passam. Um deles recebe `409`.
+**`RegisterClaim`** guarda a regra do saldo da cobertura (veja o exemplo passo a passo em [Entendendo o negócio](Visao-Geral-do-Negocio#um-exemplo-da-regra-c41-passo-a-passo)). O caso de uso busca no banco a soma dos sinistros que ainda contam e entrega à apólice, que decide. E por que esse método mexe no `UpdatedAt` se ele não muda nada visível? Para **detectar concorrência**: alterar a apólice muda a versão dela no banco. Se dois sinistros forem abertos ao mesmo tempo e, juntos, estourarem a cobertura, um deles vai encontrar a apólice com versão diferente e será recusado com `409`. Veja [Persistência › Concorrência](Persistencia-e-Banco-de-Dados#concorrência-otimista-quando-duas-pessoas-mexem-no-mesmo-dado).
 
-### `Policyholder` (Segurado)
+### `Policyholder`: o segurado
 
 ```csharp
 public Policyholder(string name, string cpf, DateOnly birthDate, string email, string phone, DateOnly today)
@@ -177,63 +231,69 @@ public Policyholder(string name, string cpf, DateOnly birthDate, string email, s
 }
 ```
 
-Destaques:
+Três ideias aparecem aqui:
 
-- **Normalização na entrada**: o CPF vira só dígitos (`"529.982.247-25"` → `"52998224725"`), o e-mail vai para minúsculas, o telefone vai para E.164 (`"(83) 9 8647-1687"` → `"+5583986471687"`) e o nome perde os espaços das pontas. Comparações e índices únicos funcionam sem surpresas.
-- **`Update` valida tudo antes de alterar qualquer campo**:
+**Normalizar na entrada.** Cada dado é colocado em uma forma única antes de ser guardado: o CPF vira só dígitos (`"529.982.247-25"` → `"52998224725"`), o e-mail vai para minúsculas, o telefone vai para o formato internacional (`"(83) 9 8647-1687"` → `"+5583986471687"`) e o nome perde os espaços das pontas. Assim, comparações e índices únicos do banco funcionam sem surpresas: não existem duas formas diferentes de escrever o mesmo CPF.
 
-  ```csharp
-  public void Update(string name, DateOnly birthDate, string email, string phone, DateOnly today)
-  {
-      var normalizedName = NormalizeNameOrThrow(name);
-      var validBirthDate = EnsureValidBirthDate(birthDate, today);
-      var normalizedEmail = EmailValidator.NormalizeOrThrow(email);
-      var validPhone = EnsureValidPhone(phone);
+**Validar tudo antes de mudar qualquer coisa.** Veja o método de atualização:
 
-      Name = normalizedName;
-      // ...
-  }
-  ```
+```csharp
+public void Update(string name, DateOnly birthDate, string email, string phone, DateOnly today)
+{
+    var normalizedName = NormalizeNameOrThrow(name);
+    var validBirthDate = EnsureValidBirthDate(birthDate, today);
+    var normalizedEmail = EmailValidator.NormalizeOrThrow(email);
+    var validPhone = EnsureValidPhone(phone);
 
-  Se o telefone for inválido, o nome **não** fica alterado pela metade. A entidade nunca passa por um estado parcialmente atualizado. Isso é **atomicidade em memória**.
+    Name = normalizedName;
+    BirthDate = validBirthDate;
+    Email = normalizedEmail;
+    Phone = validPhone;
+    UpdatedAt = DateTime.UtcNow;
+}
+```
 
-- **`RegisterPolicy()`** parece não fazer nada de útil (só toca `UpdatedAt`), mas tem um papel importante de **concorrência**: ao emitir uma apólice, o segurado é alterado, o que muda sua versão no banco. Uma inativação simultânea passa a falhar com conflito. Detalhes em [Persistência › Proteção entre agregados](Persistencia-e-Banco-de-Dados#proteção-de-invariantes-entre-agregados).
+Primeiro, todas as validações, guardando os resultados em variáveis. Só depois, as atribuições. Se o telefone for inválido, o erro acontece antes de o nome ser alterado. A entidade nunca fica "meio atualizada". Isso é **atomicidade em memória**: ou tudo muda, ou nada muda.
 
-- **`Deactivate()`** faz a exclusão lógica (`Active = false`).
+**Métodos que parecem não fazer nada.** `RegisterPolicy()` só toca o `UpdatedAt`. Ele é chamado quando uma apólice é emitida para o segurado, e serve, como o `RegisterClaim` da apólice, para mudar a versão do registro no banco. Assim, se alguém tentar inativar o segurado no mesmo instante em que uma apólice é emitida, uma das duas operações é recusada. Detalhes em [Persistência › Proteção entre agregados](Persistencia-e-Banco-de-Dados#protegendo-regras-que-envolvem-duas-tabelas).
+
+`Deactivate()` faz a exclusão lógica (`Active = false`).
 
 ---
 
-## O construtor privado para o EF Core
+## Um construtor escondido para o banco
 
-Todas as entidades têm:
+Todas as entidades têm, além do construtor público, um construtor privado e vazio:
 
 ```csharp
 // Usado pelo EF Core ao carregar do banco: não reaplica as regras de criação
 private Claim() { }
 ```
 
-Por quê? O construtor público **valida**. Se o EF Core usasse esse construtor para materializar registros antigos, uma regra nova (por exemplo, "nome com no máximo 150 caracteres") poderia **impedir a leitura** de dados gravados antes dela existir. As regras de criação valem para dados novos; dados já persistidos são lidos como estão.
+Por quê? Quando o Entity Framework lê um registro do banco, ele precisa criar o objeto. Se usasse o construtor público, as validações rodariam de novo. Parece bom, mas imagine que uma regra nova entra em vigor: "nome com no máximo 150 caracteres". Um segurado cadastrado antes, com 200 caracteres, **não poderia mais ser lido**. O sistema quebraria por causa de dados antigos.
+
+O construtor privado resolve isso: as regras de criação valem para dados **novos**; dados que já estão no banco são lidos como estão. O EF Core consegue usar construtores privados, e ninguém mais consegue.
 
 ---
 
 ## Validadores de valor
 
-Ficam em `Domain/Validations/` e são classes estáticas, puras e sem estado. Cada uma segue a mesma forma:
+Algumas validações são usadas em vários lugares, então ganharam classes próprias em `Domain/Validations/`. São classes estáticas, sem estado, e todas seguem o mesmo formato:
 
-| Método | Função |
-| --- | --- |
-| `Normalize(x)` | Coloca o valor na forma canônica, sem lançar exceção |
-| `IsValid(x)` | Responde verdadeiro/falso, sem lançar exceção |
-| `NormalizeOrThrow(x)` | Normaliza e lança `DomainRuleException` se inválido |
+| Método | O que faz | Lança exceção? |
+| --- | --- | --- |
+| `Normalize(x)` | Coloca o valor na forma padrão | Não |
+| `IsValid(x)` | Responde se é válido | Não |
+| `NormalizeOrThrow(x)` | Normaliza e, se for inválido, lança `DomainRuleException` | Sim |
 
-Essa separação permite dois usos diferentes:
+Por que duas formas de validar? Porque há dois usos diferentes:
 
-- A **camada de aplicação** usa `IsValid` para **acumular** todos os erros e devolvê-los de uma vez ao cliente.
-- A **entidade** usa `NormalizeOrThrow` para **garantir** a invariante, falhando no primeiro problema.
+- A **camada de aplicação** usa `IsValid` para **juntar todos os erros** e devolvê-los de uma vez ao cliente: "CPF inválido; e-mail inválido; telefone inválido". Quem preenche um formulário prefere saber de tudo de uma vez.
+- A **entidade** usa `NormalizeOrThrow` para **garantir** a regra, parando no primeiro problema. Ela é a última linha de defesa.
 
-### `CpfValidator`: o algoritmo dos dígitos verificadores
+### `CpfValidator`: como funcionam os dígitos verificadores
 
-O CPF tem 11 dígitos: 9 de base e 2 verificadores, calculados por módulo 11.
+O CPF tem 11 dígitos: 9 de base e 2 **dígitos verificadores**, calculados a partir dos 9 primeiros. Se alguém digitar um número errado, o cálculo não bate, e o erro é detectado sem consultar a Receita.
 
 ```csharp
 private static int CalculateCheckDigit(string digits, int length)
@@ -247,31 +307,32 @@ private static int CalculateCheckDigit(string digits, int length)
 }
 ```
 
-Exemplo com `529.982.247-25`:
+Vamos calcular à mão para o CPF `529.982.247-25`.
 
-**1º dígito** (`length = 9`, pesos de 10 a 2):
+**Primeiro dígito verificador.** Multiplique os 9 primeiros dígitos pelos pesos de 10 a 2 e some:
 
 | Dígito | 5 | 2 | 9 | 9 | 8 | 2 | 2 | 4 | 7 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Peso | 10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 |
 | Produto | 50 | 18 | 72 | 63 | 48 | 10 | 8 | 12 | 14 |
 
-Soma = 295 → `295 × 10 % 11` = `2950 % 11` = **2** ✔️ (o 10º dígito é 2)
+Soma = 295. Depois, `295 × 10 = 2950`, e o resto da divisão por 11 é **2**. O 10º dígito do CPF é 2. ✔️
 
-**2º dígito** (`length = 10`, pesos de 11 a 2, incluindo o 2 recém-calculado):
-Soma = 5·11 + 2·10 + 9·9 + 9·8 + 8·7 + 2·6 + 2·5 + 4·4 + 7·3 + 2·2 = 347 → `3470 % 11` = **5** ✔️
+**Segundo dígito verificador.** O mesmo processo com os 10 primeiros dígitos (incluindo o 2 que acabamos de calcular) e pesos de 11 a 2:
 
-Além do cálculo, o validador rejeita CPFs com todos os dígitos iguais (`111.111.111-11`), que passam no módulo 11 mas não são emitidos.
+5·11 + 2·10 + 9·9 + 9·8 + 8·7 + 2·6 + 2·5 + 4·4 + 7·3 + 2·2 = 347. Depois, `3470 mod 11` = **5**. O 11º dígito é 5. ✔️
 
-> 💡 **Para estudo**: os testes geram CPFs válidos com `CpfGenerator`, que usa a fórmula equivalente `resto < 2 ? 0 : 11 - resto`. Prove para si mesmo que `(soma × 10) mod 11` e `11 − (soma mod 11)` dão o mesmo resultado (tratando 10 e 11 como 0).
+O validador também recusa CPFs com todos os dígitos iguais, como `111.111.111-11`. Eles passam no cálculo, mas a Receita não os emite.
+
+> 💡 **Para estudar:** os testes geram CPFs válidos com a classe `CpfGenerator`, que usa outra fórmula: `resto < 2 ? 0 : 11 - resto`. Prove para si mesmo que as duas dão sempre o mesmo resultado.
 
 ### `EmailValidator`
 
-Usa `MailAddress.TryCreate` do .NET e acrescenta duas regras: o endereço normalizado precisa ser idêntico ao interpretado (rejeita formas como `"Nome <a@b.com>"`) e o domínio precisa ter um ponto que não esteja nas pontas (rejeita `user@localhost`). O tamanho máximo é 254 caracteres (limite prático da RFC 5321).
+Usa o `MailAddress.TryCreate` do próprio .NET e acrescenta duas regras: o endereço interpretado precisa ser idêntico ao recebido (o que recusa formatos como `"Maria <maria@exemplo.com>"`), e o domínio precisa ter um ponto que não esteja nas pontas (o que recusa `maria@localhost`). O limite é de 254 caracteres, o máximo prático definido pela RFC 5321, a especificação do e-mail.
 
 ### `PhoneValidator`
 
-Usa a biblioteca **libphonenumber-csharp** (porta da biblioteca do Google usada pelo Android), que conhece o plano de numeração de cada país.
+Validar telefone parece fácil até você conhecer as exceções: DDDs que não existem, celulares brasileiros que precisam do 9, números estrangeiros com tamanhos diferentes. Em vez de reinventar essas regras, o projeto usa a **libphonenumber-csharp**, uma adaptação da biblioteca do Google usada pelo Android, que conhece o plano de numeração de cada país.
 
 ```csharp
 var parsed = PhoneUtil.Parse(phone, "BR");
@@ -281,18 +342,20 @@ if (parsed.HasExtension || !PhoneUtil.IsValidNumber(parsed))
 return PhoneUtil.Format(number, PhoneNumberFormat.E164);
 ```
 
+O segundo parâmetro, `"BR"`, diz: "se o número não começar com `+`, considere que é brasileiro".
+
 | Entrada | Resultado |
 | --- | --- |
-| `(83) 9 8647-1687` | ✔️ `+5583986471687` (sem `+`, é tratado como brasileiro) |
-| `+44 20 7946 0958` | ✔️ `+442079460958` |
-| `(20) 9 8647-1687` | ❌ DDD 20 não existe |
+| `(83) 9 8647-1687` | ✔️ `+5583986471687` |
+| `+44 20 7946 0958` | ✔️ `+442079460958` (Londres) |
+| `(20) 9 8647-1687` | ❌ o DDD 20 não existe |
 | `(83) 8647-1687` | ❌ celular sem o 9 |
 | `+55 83 98647-1687 ramal 12` | ❌ números com ramal são recusados |
-| `٠١٢٣...` | ❌ dígitos de outros alfabetos são recusados |
+| Números com dígitos árabes ou de outros alfabetos | ❌ recusados |
 
-Gravar em **E.164** dá uma forma única ao número: duas máscaras diferentes do mesmo telefone viram o mesmo texto. A migration `NormalizePhonesToE164` converteu os telefones antigos e é **irreversível** (a formatação original se perdeu).
+O formato de saída, **E.164**, é o padrão internacional: `+`, código do país, DDD e número, só com dígitos. Gravar todos os telefones assim faz com que duas máscaras diferentes do mesmo número virem o mesmo texto. A migration `NormalizePhonesToE164` converteu os telefones antigos e é **irreversível**: a formatação original se perdeu.
 
-### `MoneyLimits`
+### `MoneyLimits`: dinheiro tem casas decimais certas
 
 ```csharp
 public const int Precision = 18;
@@ -302,11 +365,11 @@ public static bool IsValid(decimal amount) =>
     decimal.Round(amount, Scale) == amount && Math.Abs(amount) < MaxExclusive;
 ```
 
-Espelha a coluna `numeric(18,2)`: no máximo 16 dígitos inteiros e 2 casas decimais. Sem essa regra, o PostgreSQL **arredondaria em silêncio** `1000.005` para `1000.01`, e o valor gravado seria diferente do enviado. A validação é usada pelos casos de uso (para acumular a mensagem de erro) e pelos construtores de `Policy` e `Claim` (para garantir a invariante).
+No banco, as colunas de dinheiro são `numeric(18,2)`: até 18 dígitos no total, 2 deles depois da vírgula (portanto, até 16 antes). Se alguém enviar `1000.005`, o PostgreSQL arredondaria **em silêncio** para `1000.01`, e o valor gravado seria diferente do enviado. Ninguém perceberia.
 
-### `FieldLimits`
+`MoneyLimits` espelha a regra do banco no código: se arredondar para 2 casas muda o número, ele é recusado com uma mensagem clara. É melhor o cliente receber um erro do que ter um valor alterado sem aviso.
 
-Centraliza os tamanhos máximos:
+### `FieldLimits`: uma fonte única para os tamanhos
 
 ```csharp
 public const int Cpf = 11;
@@ -318,11 +381,11 @@ public const int DenialReason = 1000;
 public const int Status = 20;
 ```
 
-Essas constantes são usadas **em três lugares**: na validação da aplicação, nas invariantes das entidades e no mapeamento do EF Core (`HasMaxLength(FieldLimits.Description)`). Uma única fonte de verdade evita que a validação aceite 600 caracteres e o banco corte em 500.
+Essas constantes são usadas em **três lugares**: na validação da aplicação, nas regras das entidades e na definição das colunas do banco (`HasMaxLength(FieldLimits.Description)`). Se o limite de descrição mudar, muda em um lugar só. Sem isso, seria fácil a validação aceitar 600 caracteres e o banco aceitar só 500.
 
 ---
 
-## Enums e status gravados como texto
+## Enums: os status gravados como texto
 
 ```csharp
 public enum ClaimStatus
@@ -335,20 +398,21 @@ public enum ClaimStatus
 }
 ```
 
-Os status são gravados **pelo nome** (`HasConversion<string>()`, coluna `varchar(20)`). Por isso:
+Um **enum** é um tipo com uma lista fechada de valores. No banco, o status é gravado **pelo nome** (`"InAnalysis"`), e não pelo número interno do enum. Por quê?
 
-- O enum fica só com os nomes, na ordem do fluxo. Reordená-lo não muda os dados gravados.
-- O banco fica legível: `SELECT * FROM claims` mostra `InAnalysis`, e não `3`.
-- Uma **check constraint** (`CK_claims_status`, `CK_policies_status`) restringe a coluna aos valores do enum. A lista é montada a partir do próprio enum, então incluir um valor gera uma alteração de modelo pendente, e o `dotnet ef migrations add` a percebe.
-- O custo: **renomear** um valor passa a exigir uma migration de dados.
+- **O banco fica legível.** `SELECT * FROM claims` mostra `InAnalysis`, e não `1`.
+- **Reordenar o enum não estraga os dados.** Se o status fosse gravado como número, mover um valor de lugar mudaria o significado de todos os registros antigos.
+- **O banco se protege.** Uma regra no banco (*check constraint*) só aceita os valores do enum. Um `UPDATE` feito à mão com `'Unknown'` é recusado.
 
-O contrato da API tem enums próprios, em português (`StatusSinistro.EmAnalise`, `StatusApolice.Ativa`), convertidos por `StatusMapping` na camada de aplicação. O domínio não vaza para o JSON, e o `Communication` não depende do `Domain`.
+O custo: **renomear** um valor passa a exigir uma migration que atualize os dados gravados.
+
+A API tem enums próprios, em português (`StatusSinistro.EmAnalise`, `StatusApolice.Ativa`), e a camada de aplicação converte de um para o outro. Assim, o domínio pode mudar sem quebrar quem usa a API.
 
 ---
 
-## Contratos de repositório
+## Os contratos de repositório
 
-O domínio declara **o que** precisa da persistência, sem dizer **como**:
+O domínio precisa buscar e salvar dados, mas não sabe nada de banco. Ele declara **interfaces**, dizendo o que precisa:
 
 ```csharp
 public interface IClaimsReadOnlyRepository
@@ -374,28 +438,53 @@ public interface IUnitOfWork
 }
 ```
 
-As listagens paginadas devolvem um `PagedResult<T>`, também declarado no domínio:
+Alguns detalhes de leitura:
 
-```csharp
-public sealed record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount);
-```
+- `Task<Claim?>` significa "uma operação assíncrona que devolve um sinistro, ou `null` se não encontrar". O `?` deixa explícito que o resultado pode faltar.
+- O `CancellationToken` permite cancelar a consulta se o cliente desistir da requisição.
+- O sufixo `Async` indica métodos assíncronos, uma convenção do .NET.
+- As listagens paginadas devolvem um `PagedResult<T>(Items, TotalCount)`: a página e o total de registros.
 
-Todos os métodos assíncronos têm o sufixo `Async`, inclusive nos casos de uso (`ExecuteAsync`, `ListAsync`).
-
-A divisão em três interfaces é explicada em [Design Patterns › Repositórios segregados](Design-Patterns#repositórios-segregados-isp--cqs).
+Por que três interfaces para o mesmo sinistro (leitura, alteração e escrita)? Isso é explicado em [Design Patterns › Repositórios segregados](Design-Patterns#repositórios-segregados-isp--cqs).
 
 ---
 
-## Agregados
+## Agregados: onde termina cada entidade
 
-Em termos de **Domain-Driven Design**, cada entidade é a raiz do próprio agregado:
+No DDD, um **agregado** é um grupo de objetos tratado como uma unidade de consistência, com uma entidade "raiz" que controla o acesso. No PolicyDesk, cada entidade é a raiz do próprio agregado:
 
-| Agregado | Raiz | Referência a outros agregados |
+| Agregado | Raiz | Como se refere aos outros |
 | --- | --- | --- |
 | Segurado | `Policyholder` | — |
-| Apólice | `Policy` | `PolicyholderId` (apenas o Id) |
-| Sinistro | `Claim` | `PolicyId` (apenas o Id) |
+| Apólice | `Policy` | `PolicyholderId` (só o id) |
+| Sinistro | `Claim` | `PolicyId` (só o id) |
 
-As entidades **não têm propriedades de navegação** (`policy.Policyholder`, `policy.Claims`). Elas se referenciam **por identidade**, como recomenda Vaughn Vernon em *Implementing Domain-Driven Design*. Isso mantém os agregados pequenos e evita carregar grafos de objetos sem querer.
+Repare: as entidades **não têm propriedades de navegação**. Não existe `policy.Policyholder` nem `policy.Claims`. Elas se referem umas às outras **só pelo id**, como recomenda Vaughn Vernon em *Implementing Domain-Driven Design*. Isso mantém cada agregado pequeno e evita carregar, sem querer, uma apólice com milhares de sinistros só para ler a descrição.
 
-A consequência é que **regras que envolvem dois agregados** ficam no caso de uso. Por exemplo, o saldo da cobertura envolve a apólice e os sinistros dela: o `RegisterClaimUseCase` busca a soma dos sinistros comprometidos e entrega à apólice, que decide em `RegisterClaim`. A regra mora na entidade, e a orquestração entre os agregados fica no caso de uso.
+A consequência é que **regras que envolvem mais de um agregado** são coordenadas pelo caso de uso. O saldo da cobertura é um exemplo: o `RegisterClaimUseCase` busca a soma dos sinistros e entrega à apólice, que decide em `RegisterClaim`. A regra mora na entidade; a coordenação mora no caso de uso.
+
+---
+
+## Experimente
+
+1. Abra `tests/src/PolicyDesk.Domain.Tests/Entities/ClaimsTests.cs` e leia os testes de transição. Eles são a especificação executável da máquina de estados.
+2. Escreva um teste que tente aprovar um sinistro `Pending` e confira a mensagem da exceção.
+3. Calcule à mão os dígitos verificadores do CPF `123.456.789-??` e confira com `CpfValidator.IsValid`.
+4. Tente criar um `Policy` com `coverageAmount: 1000.005m` e veja a exceção.
+
+---
+
+## Resumo
+
+- O PolicyDesk usa um **modelo rico**: as entidades protegem as próprias regras com `private set`, construtores que validam e métodos com nomes do negócio.
+- O fluxo do sinistro é uma **máquina de estados** garantida pelo compilador.
+- Datas de calendário são `DateOnly`; instantes são `DateTime` em UTC; "hoje" vem do `BusinessClock`, no fuso de negócio.
+- Validadores reutilizáveis normalizam e validam CPF, e-mail, telefone e dinheiro.
+- Agregados se referem uns aos outros só pelo id; regras entre agregados são coordenadas pelos casos de uso.
+
+## Para aprofundar
+
+- *Domain-Driven Design*, Eric Evans, capítulos sobre entidades e agregados.
+- *Implementing Domain-Driven Design*, Vaughn Vernon, capítulo 10 (agregados).
+- "Anemic Domain Model", artigo de Martin Fowler.
+- Próximo artigo sugerido: [Persistência e Banco de Dados](Persistencia-e-Banco-de-Dados).

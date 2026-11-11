@@ -1,16 +1,20 @@
-# Tutorial: Nova Funcionalidade
+# Tutorial: construindo uma funcionalidade do zero
 
-Este tutorial implementa uma funcionalidade nova **atravessando todas as camadas**, na mesma ordem e com os mesmos padrões do restante do código. É o melhor jeito de fixar o que as outras páginas explicam.
+> **Para quem é este artigo:** para quem já leu os outros artigos e quer praticar, e para quem aprende melhor fazendo. É o artigo que amarra todos os outros.
+>
+> **Pré-requisitos:** o projeto rodando ([Primeiros Passos](Primeiros-Passos)) e uma leitura de [Arquitetura](Arquitetura) e [Modelo de Domínio](Modelo-de-Dominio).
+>
+> **O que você vai aprender:** a atravessar todas as camadas do sistema, na ordem certa, começando pelos testes (TDD), e a perceber como uma regra nova pode esbarrar em uma regra antiga.
 
-> ⚠️ Esta funcionalidade **não existe** no código. É um exercício. Faça em uma branch própria.
+> ⚠️ Esta funcionalidade **não existe** no código. É um exercício. Faça em uma branch própria: `git switch -c feature/reabrir-sinistro`.
 
 ---
 
 ## O requisito
 
-> **Reabrir sinistro negado.** Um sinistro negado pode ser reaberto para nova análise, desde que seja informada uma justificativa. Ao reabrir, o sinistro volta para `InAnalysis` e o motivo da negação anterior é apagado.
+> **Reabrir sinistro negado.** Um sinistro negado pode ser reaberto para uma nova análise, desde que seja informada uma justificativa. Ao reabrir, o sinistro volta para "em análise" e o motivo da negação anterior é apagado.
 
-Endpoint desejado:
+O endpoint desejado:
 
 ```
 POST /api/sinistros/{id}/reabertura
@@ -20,32 +24,50 @@ POST /api/sinistros/{id}/reabertura
 | Resposta | Quando |
 | --- | --- |
 | `204` | Reaberto |
-| `400` | Justificativa vazia ou sinistro não está negado |
+| `400` | Justificativa vazia; o sinistro não está negado; ou não há saldo na cobertura |
 | `404` | Sinistro inexistente |
 | `409` | Conflito de concorrência |
 
+### Antes de programar: o que esse requisito muda no negócio?
+
+Pare um minuto e pense nas regras que já existem. Uma delas é a **C4.1**: a soma dos sinistros **não negados** de uma apólice não pode passar da cobertura. Um sinistro negado não conta no saldo. Se ele for reaberto, **volta a contar**.
+
+Imagine: cobertura de R$ 10.000. O sinistro A, de R$ 8.000, foi negado. Depois disso, o sinistro B, de R$ 8.000, foi aceito, porque o saldo estava livre. Se A for reaberto agora, a apólice passa a ter R$ 16.000 comprometidos em uma cobertura de R$ 10.000.
+
+Por isso, a resposta `400` da tabela inclui "não há saldo na cobertura". Esse tipo de interação entre uma regra nova e uma antiga é o que mais causa defeitos em sistemas reais, e é o motivo de começar pelo negócio, não pelo código.
+
 ---
 
-## Visão geral dos passos
+## O caminho
 
 ```mermaid
 flowchart LR
     A[1. Teste de domínio] --> B[2. Entidade]
     B --> C[3. Mensagens]
-    C --> D[4. Request DTO]
-    D --> E[5. Teste de aplicação]
+    C --> D[4. Objeto de entrada]
+    D --> E[5. Teste do caso de uso]
     E --> F[6. Caso de uso]
-    F --> G[7. Registro na DI]
+    F --> G[7. Injeção de dependência]
     G --> H[8. Log]
-    H --> I[9. Controller]
+    H --> I[9. Endpoint]
     I --> J[10. Teste de integração]
 ```
 
-A ordem vai **de dentro para fora**, seguindo a regra de dependência: primeiro o domínio, que não depende de nada; por último a API.
+A ordem vai **de dentro para fora**, seguindo a regra de dependência da [Arquitetura](Arquitetura): primeiro o domínio, que não depende de nada; por último a API, que depende de tudo.
+
+### TDD em uma frase
+
+Vamos escrever os testes **antes** do código, no ciclo do **TDD** (*Test-Driven Development*):
+
+1. 🔴 **Red:** escreva um teste para algo que ainda não existe. Ele falha (ou nem compila).
+2. 🟢 **Green:** escreva o código mais simples que faça o teste passar.
+3. 🔵 **Refactor:** melhore o código, com os testes garantindo que nada quebrou.
+
+Escrever o teste primeiro obriga a pensar em **como o código vai ser usado** antes de pensar em como implementá-lo.
 
 ---
 
-## Passo 1 — Teste de domínio (comece pelo teste)
+## Passo 1: o teste de domínio (🔴)
 
 `tests/src/PolicyDesk.Domain.Tests/Entities/ClaimsTests.cs`
 
@@ -77,13 +99,15 @@ public void Deve_LancarRegraDeDominio_Quando_ReabrirSinistroNaoNegado(ClaimStatu
 }
 ```
 
-O código não compila ainda, porque `Reopen()` não existe. Isso é esperado no ciclo **Red → Green → Refactor** do TDD.
+O primeiro teste descreve o caminho feliz. O segundo, com `[Theory]`, garante que **todos os outros status** são recusados. É comum testar só o caminho feliz e esquecer os proibidos, mas são eles que protegem a máquina de estados.
 
-> 💡 Repare que o `Object Mother` (`BuildWithStatus`) leva o sinistro até `Denied` passando pelas transições reais. Você não precisa (e não consegue) forçar o status.
+O código ainda não compila, porque `Reopen()` não existe. Isso é o 🔴.
+
+> 💡 O `ClaimBuilder.BuildWithStatus(ClaimStatus.Denied)` leva o sinistro até "negado" **passando pelas transições reais** (`StartAnalysis()` e depois `Deny(...)`). Você não precisa, e nem conseguiria, forçar o status, porque ele tem `private set`.
 
 ---
 
-## Passo 2 — Comportamento na entidade
+## Passo 2: o comportamento na entidade (🟢)
 
 `src/Backend/PolicyDesk.Domain/Entities/Claim.cs`
 
@@ -98,13 +122,17 @@ public void Reopen()
 }
 ```
 
-**Decisão de design:** a justificativa é validada aqui? Ela não é guardada na entidade (o requisito não pede histórico), então a validação pode ficar só na aplicação. Se o requisito mudasse para "guardar a justificativa", ela viraria parâmetro de `Reopen(string justification)` e seria validada aqui também, como acontece em `Deny(reason)`.
+O formato é o mesmo de `Approve()` e `Deny()`: primeiro a guarda (`EnsureStatus`), depois a mudança. Seguir o padrão existente deixa o código previsível para quem vier depois.
 
-**Atualize o diagrama de estados** na página [Visão Geral do Negócio](Visao-Geral-do-Negocio): `Denied --> InAnalysis: Reopen()`.
+**Uma decisão de design:** e a justificativa? O requisito não pede para guardá-la, então ela não entra na entidade, e é validada só no caso de uso. Se o requisito mudasse para "guardar a justificativa", ela viraria um parâmetro, `Reopen(string justification)`, e seria validada aqui também, como acontece com o motivo em `Deny(reason)`.
+
+**E o saldo da cobertura?** Ele envolve outra entidade, a apólice. Como vimos no [Modelo de Domínio](Modelo-de-Dominio#agregados-onde-termina-cada-entidade), regras entre agregados são coordenadas pelo caso de uso, e a apólice já tem o método certo para isso: `Policy.RegisterClaim`. Vamos usá-lo no passo 6.
+
+**Atualize o diagrama de estados** em [Entendendo o negócio](Visao-Geral-do-Negocio#os-ciclos-de-vida): `Negado --> EmAnalise: reabrir`.
 
 ---
 
-## Passo 3 — Mensagens
+## Passo 3: as mensagens
 
 `src/Shared/PolicyDesk.Exception/ResourcesMessageException.resx`
 
@@ -117,7 +145,7 @@ public void Reopen()
 </data>
 ```
 
-E as mesmas chaves em inglês, em `ResourcesMessageException.en.resx`:
+E as mesmas chaves, em inglês, em `ResourcesMessageException.en.resx`:
 
 ```xml
 <data name="CLAIM_MUST_BE_DENIED_FOR_REOPENING" xml:space="preserve">
@@ -128,9 +156,9 @@ E as mesmas chaves em inglês, em `ResourcesMessageException.en.resx`:
 </data>
 ```
 
-Se a chave faltar no arquivo em inglês, nada quebra: quem pedir `Accept-Language: en` recebe o texto em português. Por isso vale conferir os dois arquivos.
+Se a chave faltar no arquivo em inglês, nada quebra: quem pedir `Accept-Language: en` recebe o texto em português. Por isso, confira os dois arquivos. (Veja [Tratamento de Erros › Localização](Tratamento-de-Erros#português-e-inglês-localização).)
 
-A IDE regenera o `ResourcesMessageException.Designer.cs`. Agora os testes do passo 1 devem passar.
+A IDE regenera o `ResourcesMessageException.Designer.cs`, e os testes do passo 1 passam a compilar e passar. Esse é o 🟢:
 
 ```bash
 dotnet test tests/src/PolicyDesk.Domain.Tests --filter "Domain=Claims - Reopen"
@@ -138,7 +166,7 @@ dotnet test tests/src/PolicyDesk.Domain.Tests --filter "Domain=Claims - Reopen"
 
 ---
 
-## Passo 4 — DTO de entrada
+## Passo 4: o objeto de entrada
 
 `src/Shared/PolicyDesk.Communication/Requests/RequestReopenClaimJson.cs`
 
@@ -151,21 +179,24 @@ public class RequestReopenClaimJson
 }
 ```
 
+Por que uma classe nova, e não reaproveitar a `RequestDenyClaimJson`? Porque são contratos diferentes, que podem evoluir de forma diferente. Um objeto por operação mantém cada contrato honesto sobre o que pede. A propriedade é em português, como todo o contrato da API.
+
 ---
 
-## Passo 5 — Teste do caso de uso
+## Passo 5: o teste do caso de uso (🔴)
 
 `tests/src/PolicyDesk.Application.Tests/Claims/Reopen/ReopenClaimUseCaseTests.cs`
 
 ```csharp
 public class ReopenClaimUseCaseTests
 {
-    [Fact(DisplayName = nameof(Deve_ReabrirEConfirmar_Quando_SinistroEstiverNegado))]
+    [Fact(DisplayName = nameof(Deve_ReabrirEConfirmar_Quando_SinistroEstiverNegadoEHouverSaldo))]
     [Trait("Application", "Claims - Reopen")]
-    public async Task Deve_ReabrirEConfirmar_Quando_SinistroEstiverNegado()
+    public async Task Deve_ReabrirEConfirmar_Quando_SinistroEstiverNegadoEHouverSaldo()
     {
-        var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied);
-        var (useCase, unitOfWork) = CreateUseCase(claim);
+        var policy = PolicyBuilder.Build(coverageAmount: 10_000);
+        var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied, policy.Id);
+        var (useCase, unitOfWork) = CreateUseCase(claim, policy, committedAmount: 0);
 
         await useCase.ExecuteAsync(claim.Id, new RequestReopenClaimJson { Justificativa = "Novos documentos" });
 
@@ -173,12 +204,28 @@ public class ReopenClaimUseCaseTests
         unitOfWork.Verify(work => work.CommitAsync(), Times.Once);
     }
 
+    [Fact(DisplayName = nameof(Deve_LancarRegraSemConfirmar_Quando_NaoHouverSaldoNaCobertura))]
+    [Trait("Application", "Claims - Reopen")]
+    public async Task Deve_LancarRegraSemConfirmar_Quando_NaoHouverSaldoNaCobertura()
+    {
+        var policy = PolicyBuilder.Build(coverageAmount: 10_000);
+        var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied, policy.Id);
+        var (useCase, unitOfWork) = CreateUseCase(claim, policy, committedAmount: 10_000);
+
+        await Should.ThrowAsync<DomainRuleException>(() =>
+            useCase.ExecuteAsync(claim.Id, new RequestReopenClaimJson { Justificativa = "Novos documentos" }));
+
+        claim.Status.ShouldBe(ClaimStatus.Denied);
+        unitOfWork.Verify(work => work.CommitAsync(), Times.Never);
+    }
+
     [Fact(DisplayName = nameof(Deve_LancarValidacaoSemConfirmar_Quando_JustificativaForVazia))]
     [Trait("Application", "Claims - Reopen")]
     public async Task Deve_LancarValidacaoSemConfirmar_Quando_JustificativaForVazia()
     {
-        var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied);
-        var (useCase, unitOfWork) = CreateUseCase(claim);
+        var policy = PolicyBuilder.Build();
+        var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied, policy.Id);
+        var (useCase, unitOfWork) = CreateUseCase(claim, policy);
 
         await Should.ThrowAsync<ErrorOnValidationException>(() =>
             useCase.ExecuteAsync(claim.Id, new RequestReopenClaimJson { Justificativa = "  " }));
@@ -198,15 +245,24 @@ public class ReopenClaimUseCaseTests
         unitOfWork.Verify(work => work.CommitAsync(), Times.Never);
     }
 
-    private static (ReopenClaimUseCase, Mock<IUnitOfWork>) CreateUseCase(Claim? claim = null)
+    private static (ReopenClaimUseCase, Mock<IUnitOfWork>) CreateUseCase(
+        Claim? claim = null, Policy? policy = null, decimal committedAmount = 0)
     {
-        var repositoryBuilder = new ClaimsUpdateOnlyRepositoryBuilder();
+        var claimsUpdate = new ClaimsUpdateOnlyRepositoryBuilder();
         if (claim is not null)
-            repositoryBuilder.GetByIdForUpdate(claim);
+            claimsUpdate.GetByIdForUpdate(claim);
 
+        var policiesUpdate = new PoliciesUpdateOnlyRepositoryBuilder();
+        if (policy is not null)
+            policiesUpdate.GetByIdForUpdate(policy);
+
+        var claimsRead = new ClaimsReadOnlyRepositoryBuilder().SumCommittedAmount(committedAmount);
         var unitOfWork = UnitOfWorkBuilder.Build();
+
         var useCase = new ReopenClaimUseCase(
-            repositoryBuilder.Build(),
+            claimsUpdate.Build(),
+            claimsRead.Build(),
+            policiesUpdate.Build(),
             unitOfWork.Object,
             NullLogger<ReopenClaimUseCase>.Instance);
 
@@ -215,11 +271,17 @@ public class ReopenClaimUseCaseTests
 }
 ```
 
+O que observar:
+
+- O teste mais importante é o segundo: **sem saldo, nada muda**. O sinistro continua negado e nada é gravado.
+- Os builders de repositório (`ClaimsUpdateOnlyRepositoryBuilder`, `PoliciesUpdateOnlyRepositoryBuilder`, `ClaimsReadOnlyRepositoryBuilder`) já existem no `CommonTestUtilities`. Eles configuram os dublês do Moq em uma linha legível.
+- Todo caminho de erro confere `Times.Never` no `CommitAsync`.
+
 ---
 
-## Passo 6 — Caso de uso
+## Passo 6: o caso de uso (🟢)
 
-`src/Backend/PolicyDesk.Application/Claims/Reopen/IReopenClaimUseCase.cs`
+A interface, em `src/Backend/PolicyDesk.Application/Claims/Reopen/IReopenClaimUseCase.cs`:
 
 ```csharp
 namespace PolicyDesk.Application.Claims.Reopen;
@@ -230,13 +292,15 @@ public interface IReopenClaimUseCase
 }
 ```
 
-`src/Backend/PolicyDesk.Application/Claims/Reopen/ReopenClaimUseCase.cs`
+E a implementação, em `ReopenClaimUseCase.cs`, na mesma pasta:
 
 ```csharp
 namespace PolicyDesk.Application.Claims.Reopen;
 
 internal class ReopenClaimUseCase(
     IClaimsUpdateOnlyRepository claimsUpdateOnlyRepository,
+    IClaimsReadOnlyRepository claimsReadOnlyRepository,
+    IPoliciesUpdateOnlyRepository policiesUpdateOnlyRepository,
     IUnitOfWork unitOfWork,
     ILogger<ReopenClaimUseCase> logger) : IReopenClaimUseCase
 {
@@ -248,6 +312,12 @@ internal class ReopenClaimUseCase(
         var claim = await claimsUpdateOnlyRepository.GetByIdForUpdateAsync(claimId, cancellationToken)
                     ?? throw new NotFoundException(ResourcesMessageException.CLAIM_NOT_FOUND);
 
+        var policy = await policiesUpdateOnlyRepository.GetByIdForUpdateAsync(claim.PolicyId, cancellationToken)
+                     ?? throw new NotFoundException(ResourcesMessageException.POLICY_NOT_FOUND);
+
+        var committedAmount = await claimsReadOnlyRepository.SumCommittedAmountAsync(policy.Id, cancellationToken);
+        policy.RegisterClaim(claim.Amount, committedAmount);
+
         claim.Reopen();
         await unitOfWork.CommitAsync(cancellationToken);
         logger.ClaimReopened(claim.Id);
@@ -255,17 +325,20 @@ internal class ReopenClaimUseCase(
 }
 ```
 
-Confira o roteiro: **validar → carregar → delegar → confirmar → logar**. Ele é idêntico ao de `DenyClaimUseCase`. Consistência é uma forma de documentação.
+O roteiro é o mesmo de todos os casos de uso: **validar → carregar → delegar ao domínio → confirmar → registrar o log**. Consistência é uma forma de documentação: quem leu um caso de uso entende todos.
 
-Perguntas para refletir:
+Repare na ordem dentro do "delegar": `policy.RegisterClaim(...)` vem **antes** de `claim.Reopen()`. Se não houver saldo, a exceção acontece antes de o sinistro mudar. Como nada é gravado sem o `CommitAsync`, mesmo a outra ordem seria segura, mas validar antes de mudar é um bom hábito (veja "atomicidade em memória" no [Modelo de Domínio](Modelo-de-Dominio#policyholder-o-segurado)).
 
-- Por que `IClaimsUpdateOnlyRepository` e não `IClaimsReadOnlyRepository`? *(A entidade precisa estar rastreada para o `Commit` gerar o `UPDATE`.)*
-- Por que a classe é `internal`? *(Ninguém fora do assembly deve instanciá-la; o acesso é pela interface.)*
-- O que protege contra dois analistas reabrindo e aprovando ao mesmo tempo? *(O `xmin` do sinistro; um deles recebe 409.)*
+### Perguntas para refletir
+
+- **Por que `IClaimsUpdateOnlyRepository`, e não o de leitura?** A entidade precisa estar **rastreada** para que o `CommitAsync` gere o `UPDATE`. Uma busca com `AsNoTracking` não gravaria nada.
+- **Por que a apólice também é buscada "para alteração"?** Porque `RegisterClaim` toca o `UpdatedAt` dela. Isso muda a versão (`xmin`) da apólice, e protege contra duas operações simultâneas que, juntas, estourariam a cobertura. Uma delas recebe `409`. (Veja [Persistência › Concorrência](Persistencia-e-Banco-de-Dados#protegendo-regras-que-envolvem-duas-tabelas).)
+- **O `SumCommittedAmountAsync` conta o próprio sinistro reaberto?** Não: ele ainda está negado no banco quando a soma é feita. Por isso o valor dele é somado à parte.
+- **Por que a classe é `internal`?** Ninguém fora do projeto deve criá-la diretamente; o acesso é pela interface.
 
 ---
 
-## Passo 7 — Registro na injeção de dependência
+## Passo 7: o registro na injeção de dependência
 
 `src/Backend/PolicyDesk.Application/DependencyInjectionExtension.cs`
 
@@ -274,11 +347,11 @@ Perguntas para refletir:
 services.AddScoped<IReopenClaimUseCase, ReopenClaimUseCase>();
 ```
 
-Esquecer este passo resulta em erro **na primeira requisição** ao endpoint (`Unable to resolve service`). O teste de integração do passo 10 pega isso.
+Esquecer este passo não quebra o build. O erro só aparece **na primeira requisição** ao endpoint: `Unable to resolve service for type IReopenClaimUseCase`. É por isso que o teste de integração do passo 10 existe: ele pega esse tipo de esquecimento.
 
 ---
 
-## Passo 8 — Evento de log
+## Passo 8: o evento de log
 
 `src/Backend/PolicyDesk.Application/Logging/ApplicationLogs.cs`
 
@@ -287,17 +360,20 @@ Esquecer este passo resulta em erro **na primeira requisição** ao endpoint (`U
 public static partial void ClaimReopened(this ILogger logger, Guid claimId);
 ```
 
-O EventId segue a faixa `1xxx` dos sinistros, no próximo número livre. Nada de dados pessoais, e **a justificativa não vai para o log**: é texto livre e pode conter qualquer coisa digitada pelo usuário.
+O número segue a faixa `1xxx` dos sinistros, no próximo livre. E **a justificativa não vai para o log**: é um texto livre, e o usuário pode ter escrito qualquer coisa nele, inclusive dados pessoais. (Veja [Observabilidade › Logs de negócio](Observabilidade#logs-de-negócio-um-catálogo-de-eventos).)
 
 ---
 
-## Passo 9 — Endpoint
+## Passo 9: o endpoint
 
 `src/Backend/PolicyDesk.Api/Controllers/ClaimsController.cs`
 
 ```csharp
 [HttpPost("sinistros/{id:guid}/reabertura")]
 [ProducesResponseType(StatusCodes.Status204NoContent)]
+[ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, ProblemJson.ContentType)]
+[ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, ProblemJson.ContentType)]
+[ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, ProblemJson.ContentType)]
 public async Task<IActionResult> Reopen(
     [FromRoute] Guid id,
     [FromBody] RequestReopenClaimJson request,
@@ -309,13 +385,15 @@ public async Task<IActionResult> Reopen(
 }
 ```
 
-O controller não tem `try/catch`, não valida nada e não conhece regras. Erros viram respostas HTTP no `ExceptionFilter`.
+- O controller **não tem `try/catch`, não valida nada e não conhece regras**. As exceções viram respostas HTTP no `ExceptionFilter`.
+- Os atributos `ProducesResponseType` documentam as respostas possíveis no OpenAPI, e aparecem no Swagger.
+- O `CancellationToken` vem do ASP.NET e é cancelado se o cliente desistir da requisição.
 
-**Por que `POST /reabertura` e não `PATCH` com `{ "status": "InAnalysis" }`?** A API modela **ações de negócio** como sub-recursos (`/analise`, `/aprovacao`, `/pagamento`). Um `PATCH` no status exporia a máquina de estados ao cliente e misturaria transições com regras diferentes em um só endpoint.
+**Por que `POST /reabertura`, e não `PATCH` com `{ "status": "EmAnalise" }`?** A API modela **ações de negócio** como sub-recursos (`/analise`, `/aprovacao`, `/pagamento`). Um `PATCH` no status deixaria o cliente pedir qualquer transição, e misturaria regras diferentes em um só endpoint.
 
 ---
 
-## Passo 10 — Teste de integração
+## Passo 10: o teste de integração
 
 `tests/src/PolicyDesk.Api.IntegrationTests/Claims/Workflow/ClaimWorkflowTests.cs`
 
@@ -340,21 +418,22 @@ public async Task Deve_PermitirNovaAprovacao_Quando_SinistroNegadoForReaberto()
 }
 ```
 
-Este teste exercita **tudo junto**: roteamento, desserialização, DI, caso de uso, entidade, EF Core, PostgreSQL.
+Este teste exercita **tudo junto**: roteamento, leitura do JSON, injeção de dependência, caso de uso, entidade, EF Core e PostgreSQL. Se você esqueceu o passo 7, é aqui que descobre.
+
+Como exercício, escreva também o teste de ponta a ponta do saldo: cobertura de 10.000, sinistro A de 8.000 negado, sinistro B de 8.000 aceito, e a reabertura de A recebendo `400`.
 
 ---
 
 ## Checklist final
 
-- [ ] Testes de domínio, aplicação e integração passando
+- [ ] Testes de domínio, de aplicação e de integração passando
 - [ ] `dotnet build` sem avisos
-- [ ] Nova regra na tabela de [Visão Geral do Negócio](Visao-Geral-do-Negocio)
-- [ ] Diagrama de estados atualizado
-- [ ] Endpoint documentado na [Referência da API](Referencia-da-API)
-- [ ] Mensagens na tabela de [Tratamento de Erros](Tratamento-de-Erros)
-- [ ] Evento de log na tabela de [Observabilidade](Observabilidade)
-- [ ] Mensagens nos dois `.resx` (português e inglês)
-- [ ] CI verde no pull request (build, testes e CodeQL)
+- [ ] A regra nova na tabela de [Entendendo o negócio](Visao-Geral-do-Negocio)
+- [ ] O diagrama de estados atualizado
+- [ ] O endpoint documentado na [Referência da API](Referencia-da-API)
+- [ ] As mensagens nos dois `.resx` e na tabela de [Tratamento de Erros](Tratamento-de-Erros)
+- [ ] O evento de log na tabela de [Observabilidade](Observabilidade)
+- [ ] O CI verde no pull request (build, testes e CodeQL)
 
 ---
 
@@ -362,10 +441,24 @@ Este teste exercita **tudo junto**: roteamento, desserialização, DI, caso de u
 
 Em ordem crescente de dificuldade:
 
-1. **Histórico de reaberturas.** Guarde a justificativa e a data de cada reabertura. Isso exige uma nova entidade (ou um *owned type*), uma migration e uma decisão: o histórico faz parte do agregado `Claim`?
+1. **Histórico de reaberturas.** Guarde a justificativa e a data de cada reabertura. Isso exige uma nova entidade (ou um *owned type* do EF Core), uma migration, e uma decisão: o histórico faz parte do agregado `Claim`?
 2. **Limite de reaberturas.** Um sinistro só pode ser reaberto duas vezes. Onde mora essa regra?
-3. **Saldo da cobertura na reabertura.** Um sinistro negado não conta no saldo da cobertura. Ao reabri-lo, ele volta a contar. Se outro sinistro já usou esse saldo, a reabertura estouraria a cobertura. Mova a regra para que `ReopenClaimUseCase` também chame `policy.RegisterClaim(...)` e escreva o teste que prova o `400`.
-4. **ETag e `If-Match`.** Exponha a versão (`xmin`) como `ETag` no `GET` e exija `If-Match` nas transições, respondendo `412 Precondition Failed` quando divergir.
-5. **Paginação por cursor.** Troque a paginação por offset de `GET /api/apolices` por uma paginação *keyset* (`?depois=<id>`). O que muda na ordenação e no contrato de resposta?
-6. **Value Object `Cpf`.** Substitua `string Cpf` por um tipo próprio e ajuste o mapeamento com `HasConversion`.
-7. **Pagamento parcial.** Permita pagar um sinistro aprovado em parcelas até o valor total. Que novos estados e entidades isso exige?
+3. **ETag e `If-Match`.** Exponha a versão (`xmin`) como um cabeçalho `ETag` no `GET` e exija `If-Match` nas transições, respondendo `412 Precondition Failed` quando a versão for diferente. Isso estende a concorrência otimista até o cliente: o caso de "abri a tela há 10 minutos".
+4. **Paginação por cursor.** Troque a paginação por offset de `GET /api/apolices` por uma paginação *keyset* (`?depois=<id>`). O que muda na ordenação e no contrato de resposta?
+5. **Value Object `Cpf`.** Substitua `string Cpf` por um tipo próprio, que só pode existir se for válido, e ajuste o mapeamento com `HasConversion`.
+6. **Pagamento parcial.** Permita pagar um sinistro aprovado em parcelas, até o valor total. Que novos estados e entidades isso exige?
+
+---
+
+## Resumo
+
+- Uma funcionalidade atravessa as camadas **de dentro para fora**: domínio, aplicação, API.
+- O **TDD** começa pelo teste, o que obriga a pensar no uso antes da implementação.
+- Toda regra nova deve ser confrontada com as **regras existentes**; aqui, a reabertura esbarra no saldo da cobertura.
+- Regras entre agregados são coordenadas pelo **caso de uso**, mas decididas pelas **entidades**.
+- O teste de integração pega o que os outros não pegam, como um registro esquecido na injeção de dependência.
+
+## Para aprofundar
+
+- *Test-Driven Development: By Example*, Kent Beck.
+- Releia [Design Patterns › Use Case](Design-Patterns#use-case--application-service) com o seu `ReopenClaimUseCase` aberto ao lado.

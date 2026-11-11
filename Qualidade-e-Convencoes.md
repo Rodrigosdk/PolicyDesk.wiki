@@ -1,12 +1,24 @@
-# Qualidade e Convenções
+# Qualidade e convenções: regras que o computador confere por você
 
-Esta página reúne as regras que mantêm o código consistente, a maioria delas **verificada automaticamente no build**.
+> **Para quem é este artigo:** para quem vai contribuir com o código e precisa conhecer as regras do projeto, e para quem quer aprender a configurar um projeto .NET com qualidade verificada automaticamente.
+>
+> **Pré-requisitos:** nenhum. Os termos técnicos são explicados quando aparecem.
+>
+> **O que você vai aprender:** como transformar boas práticas em regras que o build verifica, o gerenciamento central de pacotes, o `.editorconfig`, as convenções de nomes e visibilidade, recursos modernos do C#, convenções de Git, práticas de segurança e as técnicas do Dockerfile.
 
 ---
 
-## Configuração global do build
+## A ideia: qualidade que não depende de memória
 
-`Directory.Build.props`, na raiz, vale para **todos** os projetos da solução:
+Toda equipe tem regras: "use namespaces de arquivo", "não deixe avisos no build", "não coloque dados pessoais nos logs". O problema das regras escritas em um documento é que dependem de alguém lembrar delas, e, num dia corrido, alguém esquece.
+
+O PolicyDesk segue um princípio: **sempre que possível, uma regra vira algo que o computador verifica**. Se a regra for quebrada, o build falha, e o código não entra. Esta página mostra como.
+
+---
+
+## A configuração global do build
+
+O arquivo `Directory.Build.props`, na raiz, vale automaticamente para **todos** os projetos da solução. Configurar uma vez evita que cada projeto tenha regras diferentes:
 
 ```xml
 <PropertyGroup>
@@ -19,29 +31,36 @@ Esta página reúne as regras que mantêm o código consistente, a maioria delas
 </PropertyGroup>
 ```
 
-| Configuração | Efeito |
+| Configuração | O que faz | Por quê |
+| --- | --- | --- |
+| `Nullable` | O compilador acompanha o que pode ser `null` e avisa quando você usa algo que talvez não exista | O erro mais comum em C#, o `NullReferenceException`, vira um aviso em tempo de compilação. `Claim?` deixa explícito que `GetByIdAsync` pode não encontrar nada |
+| `ImplicitUsings` | Importa automaticamente os namespaces mais comuns | Menos `using` repetido em todo arquivo |
+| `AnalysisLevel = latest-recommended` | Liga o conjunto recomendado de **analisadores** do .NET (regras `CA*`) | Os analisadores leem o código e apontam problemas de desempenho, segurança e confiabilidade |
+| `EnforceCodeStyleInBuild` | As regras de estilo do `.editorconfig` (regras `IDE*`) rodam no `dotnet build`, não só dentro da IDE | Quem usa outro editor, ou o CI, também é verificado |
+| `TreatWarningsAsErrors` | Qualquer aviso **faz o build falhar** | Veja abaixo |
+
+### Por que tratar avisos como erros?
+
+Em projetos que toleram avisos, eles se acumulam: 10, 50, 300. Ninguém mais os lê, e um aviso importante (um `null` possível, um `await` esquecido) se perde no meio dos irrelevantes. Com a regra "zero avisos", cada aviso novo é notado imediatamente, porque quebra o build.
+
+Ligar os analisadores exigiu alguns ajustes, que mostram o tipo de problema que eles encontram:
+
+| Regra | O que exigiu |
 | --- | --- |
-| `Nullable` | O compilador acompanha o que pode ser `null`. `Claim?` deixa explícito que `GetByIdAsync` pode não encontrar nada |
-| `AnalysisLevel = latest-recommended` | Ativa o conjunto recomendado de regras dos analisadores do .NET (CA*) |
-| `EnforceCodeStyleInBuild` | As regras de estilo do `.editorconfig` (IDE*) também rodam no `dotnet build`, não só na IDE |
-| `TreatWarningsAsErrors` | Qualquer aviso **quebra o build**. Não existe "depois eu arrumo" |
+| CA1305 | Informar a cultura em `string.Format` (`CultureInfo.CurrentCulture`), porque números e datas são formatados de forma diferente em cada idioma |
+| CA1824 | Declarar o idioma do arquivo de mensagens neutro (`NeutralLanguage = pt-BR`) |
 
-Ativar os analisadores exigiu alguns ajustes no código, que mostram o tipo de problema que eles apontam:
+### O SDK também é fixado
 
-| Regra | Ajuste feito |
-| --- | --- |
-| CA1305 | `string.Format` passou a receber `CultureInfo.CurrentCulture` explicitamente em `FieldLimits` |
-| CA1824 | `NeutralLanguage` declarado como `pt-BR` no projeto de exceções |
-
-O SDK é fixado pelo `global.json` (`10.0.100` com `rollForward: latestFeature`), então a máquina local e o CI compilam com a mesma versão principal e as mesmas regras de análise.
-
-**Por que tratar avisos como erros?** Em projetos que toleram avisos, eles se acumulam até ninguém mais lê-los, e um aviso importante (um `null` possível, um `await` esquecido) se perde no meio de 300 irrelevantes. Com zero avisos como regra, cada novo aviso é notado.
+O `global.json` fixa a versão do .NET SDK (`10.0.100`, aceitando versões mais novas do .NET 10). Assim, a máquina de cada pessoa e o CI compilam com as mesmas regras de análise. Sem isso, um SDK mais novo poderia trazer analisadores novos, e o build passaria na máquina de uma pessoa e falharia na de outra.
 
 ---
 
 ## Gerenciamento central de pacotes
 
-`Directory.Packages.props` define a versão de **todos** os pacotes NuGet em um só lugar:
+Um projeto .NET usa **pacotes NuGet**, bibliotecas de terceiros. Em uma solução com 11 projetos, cada um declarando suas versões, é fácil um projeto usar o EF Core 10.0.14 e outro o 10.0.12, com comportamentos sutilmente diferentes.
+
+O `Directory.Packages.props` centraliza todas as versões em um arquivo:
 
 ```xml
 <PropertyGroup>
@@ -54,17 +73,19 @@ O SDK é fixado pelo `global.json` (`10.0.100` com `rollForward: latestFeature`)
 </ItemGroup>
 ```
 
-Nos `.csproj`, os pacotes aparecem **sem versão**:
+E os projetos referenciam os pacotes **sem versão**:
 
 ```xml
 <PackageReference Include="Microsoft.EntityFrameworkCore" />
 ```
 
-Isso impede que dois projetos usem versões diferentes do mesmo pacote e transforma uma atualização em uma alteração de uma linha.
+Resultado: impossível ter duas versões do mesmo pacote, e atualizar uma dependência é mudar uma linha. O Dependabot também passa a abrir um único PR por atualização (veja [CI/CD e Deploy](CI-CD-e-Deploy#segurança-contínua)).
 
 ---
 
-## `.editorconfig`
+## O `.editorconfig`: estilo como configuração
+
+O `.editorconfig` é um arquivo padrão, reconhecido por praticamente todas as IDEs, que define regras de formatação e estilo:
 
 ```ini
 root = true
@@ -88,13 +109,15 @@ dotnet_diagnostic.CA1707.severity = none
 generated_code = true
 ```
 
-| Regra | Motivo |
+| Regra | Por quê |
 | --- | --- |
-| `end_of_line = lf` | Evita diffs falsos entre Windows e Linux |
-| `file_scoped` como **warning** | Com `TreatWarningsAsErrors`, namespaces com chaves quebram o build. Um nível de indentação a menos em todo arquivo |
-| `CA1863` desligada | A regra sugere cachear `CompositeFormat` para `string.Format`. Nas mensagens de erro, que são raras, o ganho não compensa a complexidade |
-| `CA1707` desligada só em testes | Permite `Deve_X_Quando_Y` nos testes sem afrouxar a regra no código de produção |
-| `generated_code` nas migrations | Os analisadores não cobram estilo de código gerado pelo EF |
+| `end_of_line = lf` | Windows e Linux usam caracteres diferentes para quebra de linha. Fixar um evita diffs em que "todas as linhas mudaram" |
+| `file_scoped:warning` | Exige `namespace X;` em vez de `namespace X { ... }`. Com avisos tratados como erros, a forma antiga quebra o build. Ganho: um nível de indentação a menos em todo arquivo |
+| `CA1863` desligada | A regra sugere uma otimização para `string.Format`. Nas mensagens de erro, que são raras, o ganho não compensa a complexidade |
+| `CA1707` desligada só em testes | Permite nomes como `Deve_X_Quando_Y` nos testes, sem afrouxar a regra no código de produção |
+| `generated_code` nas migrations | O código gerado pelo EF Core não é cobrado por regras de estilo |
+
+Repare na técnica: desligar uma regra **só onde ela não faz sentido**, e não no projeto inteiro.
 
 ---
 
@@ -102,51 +125,55 @@ generated_code = true
 
 ### Nomes
 
+Nomes consistentes permitem adivinhar onde algo está e o que faz, sem abrir o arquivo.
+
 | Elemento | Convenção | Exemplo |
 | --- | --- | --- |
+| Entidade | Singular, em inglês | `Policyholder`, `Policy`, `Claim` |
 | Caso de uso | `<Verbo><Agregado>UseCase` | `ApproveClaimUseCase` |
-| Interface de caso de uso | `I` + nome | `IApproveClaimUseCase` |
+| Interface | `I` + nome | `IApproveClaimUseCase` |
 | Repositório | `I<Agregado>{ReadOnly\|WriteOnly\|UpdateOnly}Repository` | `IClaimsReadOnlyRepository` |
+| Método assíncrono | Sufixo `Async` (exceto actions de controller) | `ExecuteAsync`, `CommitAsync` |
+| Busca para alterar | Sufixo `ForUpdate` | `GetByIdForUpdateAsync` |
 | Request | `Request<Recurso>Json` | `RequestClaimJson` |
 | Response | `Response<Recurso>Json` | `ResponseClaimJson` |
+| Propriedades do contrato | Em português | `ValorCobertura`, `DataOcorrencia` |
+| Enum do contrato | Em português, sem valores numéricos | `StatusSinistro.EmAnalise` |
 | Mapeamento EF | `<Entidade>Map` | `ClaimMap` |
 | Teste | `Deve_<Resultado>_Quando_<Condição>` | `Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise` |
-| Entidade | singular | `Policyholder`, `Policy`, `Claim` |
-| Busca para alterar | sufixo `ForUpdate` | `GetByIdForUpdateAsync` |
-| Método assíncrono | sufixo `Async` (exceto actions de controller) | `ExecuteAsync`, `CommitAsync` |
-| Contrato da API | propriedades em português | `ValorCobertura`, `DataOcorrencia` |
-| Enum do contrato | nome em português, sem valores numéricos | `StatusSinistro.EmAnalise` |
 
-### Visibilidade
+Por que as actions dos controllers **não** têm o sufixo `Async`? Porque o ASP.NET remove o sufixo do nome da action, e o `CreatedAtAction(nameof(GetById), ...)` deixaria de encontrar a rota.
 
-A regra é **o mínimo necessário**:
+### Visibilidade: o mínimo necessário
 
-| Tipo | Visibilidade | Motivo |
+Em C#, `public` é visível para todo mundo, e `internal`, só dentro do mesmo projeto. A regra do PolicyDesk é expor **o mínimo necessário**:
+
+| Tipo | Visibilidade | Por quê |
 | --- | --- | --- |
-| Interfaces de casos de uso e repositórios | `public` | São os contratos entre camadas |
-| Implementações de casos de uso | `internal` | Só o contêiner de DI as instancia |
+| Interfaces de casos de uso e repositórios | `public` | São os contratos entre as camadas |
+| Implementações de casos de uso | `internal` | Só o contêiner de injeção de dependência as cria |
 | Repositórios, `DbContext`, `UnitOfWork`, mapeamentos | `internal` | Detalhes da infraestrutura |
 | Repositórios | `sealed` | Não foram projetados para herança |
 
-Os testes acessam os tipos `internal` via `InternalsVisibleTo`.
+Quanto menos coisas públicas, menos coisas alguém pode usar errado, e mais liberdade para mudar o que é interno. Os testes acessam os tipos `internal` com `InternalsVisibleTo`.
 
-### Recursos modernos de C# usados
+### Recursos modernos de C#
 
-| Recurso | Versão | Exemplo |
-| --- | --- | --- |
-| Primary constructors | C# 12 | `class ApproveClaimUseCase(IClaimsUpdateOnlyRepository repo, ...)` |
-| Collection expressions | C# 12 | `[domainRuleException.Message]`, `IgnoreQueryFilters([ActiveFilter])` |
-| Raw string literals | C# 11 | O SQL do upsert entre `"""` |
-| File-scoped namespaces | C# 10 | `namespace PolicyDesk.Domain.Entities;` |
-| Pattern matching com propriedades | C# 8+ | `exception is PostgresException { SqlState: ..., ConstraintName: ... }` |
-| `throw` como expressão | C# 7 | `?? throw new NotFoundException(...)` |
-| Source generators | .NET 6+ | `[LoggerMessage]`, `[GeneratedRegex]` |
-| `DateOnly` | .NET 6+ | `BirthDate`, `StartDate`, `OccurredOn` |
-| `TimeProvider` | .NET 8+ | `BusinessClock` recebe o relógio por injeção |
+| Recurso | Versão | Exemplo no projeto | O que resolve |
+| --- | --- | --- | --- |
+| Primary constructors | C# 12 | `class ApproveClaimUseCase(IClaimsUpdateOnlyRepository repo, ...)` | Elimina o construtor que só copia parâmetros para campos |
+| Collection expressions | C# 12 | `[domainRuleException.Message]`, `IgnoreQueryFilters([ActiveFilter])` | Listas literais curtas |
+| Raw string literals | C# 11 | O SQL do upsert entre `"""` | Texto com aspas e várias linhas, sem escapes |
+| File-scoped namespaces | C# 10 | `namespace PolicyDesk.Domain.Entities;` | Um nível de indentação a menos |
+| Pattern matching com propriedades | C# 8+ | `exception is PostgresException { SqlState: ..., ConstraintName: ... }` | Testar tipo e propriedades em uma expressão |
+| `throw` como expressão | C# 7 | `?? throw new NotFoundException(...)` | "Busque, ou falhe" em uma linha |
+| Source generators | .NET 6+ | `[LoggerMessage]`, `[GeneratedRegex]` | Código gerado na compilação, sem custo em tempo de execução |
+| `DateOnly` | .NET 6+ | `BirthDate`, `StartDate`, `OccurredOn` | Datas sem horário |
+| `TimeProvider` | .NET 8+ | O `BusinessClock` recebe o relógio por injeção | Tempo testável |
 
-### Comentários
+### Comentários: o porquê, nunca o quê
 
-Comentários explicam **por quê**, nunca **o quê**. O código já diz o que faz; o comentário registra a decisão que não é óbvia:
+O código já diz **o que** faz. Um comentário que repete isso (`// incrementa o contador`) só envelhece mal. Os comentários do PolicyDesk registram **decisões que não são óbvias**:
 
 ```csharp
 // Usado pelo EF Core ao carregar do banco: não reaplica as regras de criação
@@ -161,6 +188,8 @@ private Claim() { }
 // PostConfigure: o AddControllers() registra a fábrica padrão e sobrescreveria um Configure comum.
 ```
 
+Cada um responde a pergunta que um leitor faria: "por que não foi feito do jeito óbvio?".
+
 ---
 
 ## Convenções de Git
@@ -172,35 +201,50 @@ private Claim() { }
   Adicionar o pipeline de CI/CD com deploy no Azure App Service F1
   ```
 
-  Os pull requests entram com *squash*, e o número do PR fica no fim da mensagem. O detalhe (o que mudou, o que exige atenção, como testar) vai na descrição do PR, não no commit.
+  Os pull requests entram com *squash* (todos os commits do PR viram um), e o número do PR fica no fim da mensagem. O detalhe (o que mudou, o que exige atenção, como testar) vai na descrição do PR.
 
-- **Branches**: o trabalho acontece em `feature/<nome>`, integrado em `developer` via pull request; `main` recebe as versões estáveis.
+- **Branches:** o trabalho acontece em `feature/<nome>` e entra na `developer` por pull request; a `main` recebe as versões estáveis e dispara o deploy.
+
+```mermaid
+gitGraph
+    commit id: "main"
+    branch developer
+    checkout developer
+    branch feature/paginacao
+    commit id: "trabalho"
+    checkout developer
+    merge feature/paginacao id: "PR + CI"
+    checkout main
+    merge developer id: "deploy"
+```
 
 ---
 
 ## Segurança e privacidade
 
-| Prática | Onde |
-| --- | --- |
-| Sem dados pessoais nos logs (LGPD) | `ObservabilitySetup` (HTTP logging restrito), catálogos de log |
-| Sem detalhes de exceção na resposta | `ExceptionFilter` (`default`) |
-| Segredos fora do código | User Secrets em desenvolvimento, variáveis de ambiente no Docker, App Settings e secrets do environment `production` no deploy |
-| Deploy sem senha guardada | Login OIDC na Azure, com permissão só sobre o Web App |
-| Pacotes vulneráveis bloqueiam o CI | `dotnet list package --vulnerable` no `ci.yml` |
-| Análise estática de segurança | CodeQL em PRs, pushes e semanalmente |
-| Dependências atualizadas | Dependabot (NuGet, Actions, Docker) |
-| Contêiner sem root | `USER $APP_UID` no `docker/Dockerfile` |
-| Banco só com TLS | `SSL Mode=Require` na connection string de produção |
-| Limite de tamanho do corpo | 64 KB no Kestrel |
-| SQL parametrizado | `SqlQuery` com string interpolada |
-| Proteção contra *mass assignment* | DTOs separados das entidades |
-| Migrations fora da aplicação em produção | `Program.cs` e o bundle aplicado pelo pipeline |
+Segurança não é uma funcionalidade isolada; é um conjunto de pequenas práticas em todo o código:
+
+| Prática | Onde | Protege contra |
+| --- | --- | --- |
+| Sem dados pessoais nos logs | HTTP logging restrito, catálogos de log | Vazamento de CPF, e-mail e telefone (LGPD) |
+| Sem detalhes de exceção na resposta | `ExceptionFilter` | Expor a estrutura interna para atacantes |
+| Segredos fora do código | User Secrets, variáveis de ambiente, secrets do GitHub | Senhas parando no Git |
+| Deploy sem senha guardada | Login OIDC na Azure, com permissão só sobre o Web App | Roubo de credenciais de longa duração |
+| Pacotes vulneráveis bloqueiam o CI | `dotnet list package --vulnerable` | Usar bibliotecas com falhas conhecidas |
+| Análise estática de segurança | CodeQL | Falhas no próprio código |
+| Dependências atualizadas | Dependabot | Ficar para trás em correções de segurança |
+| Contêiner sem root | `USER $APP_UID` no Dockerfile | Um invasor ganhar controle total do contêiner |
+| Banco só com TLS | `SSL Mode=Require` em produção | Senhas e dados trafegando abertos |
+| Limite de 64 KB no corpo | Kestrel | Ataques com payloads gigantes |
+| SQL parametrizado | `SqlQuery` com string interpolada | SQL injection |
+| Objetos de entrada separados das entidades | Projeto `Communication` | *Mass assignment*: o cliente enviar `"status": "Pago"` e o campo ser aceito |
+| Migrations fora da aplicação em produção | `Program.cs` e o pipeline | A aplicação precisar de permissões de alterar tabelas |
 
 ---
 
-## Docker
+## O Dockerfile, explicado
 
-Os arquivos ficam em `docker/`: `Dockerfile`, `Dockerfile.dockerignore`, `compose.yml` (API e banco) e `compose.dev.yml` (Aspire Dashboard e pgAdmin).
+Os arquivos do Docker ficam em `docker/`: o `Dockerfile`, o `Dockerfile.dockerignore`, o `compose.yml` (API e banco) e o `compose.dev.yml` (Aspire Dashboard e pgAdmin).
 
 ```dockerfile
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
@@ -218,21 +262,24 @@ USER $APP_UID
 ENTRYPOINT ["dotnet", "PolicyDesk.Api.dll"]
 ```
 
+O arquivo tem dois `FROM`, ou seja, dois **estágios**:
+
+1. **`build`**: parte da imagem do SDK (grande, com compilador), copia o código e compila.
+2. **`runtime`**: parte de uma imagem só com o runtime do ASP.NET (bem menor) e copia **apenas o resultado** da compilação.
+
 | Técnica | Benefício |
 | --- | --- |
-| **Multi-stage build** | A imagem final só tem o runtime ASP.NET e os binários, sem SDK nem código-fonte. Menor e com menos superfície de ataque |
-| `USER $APP_UID` | Usuário não-root, pré-criado nas imagens oficiais do .NET 8+ |
-| Porta 8080 | Portas acima de 1024 não exigem privilégios de root |
+| **Multi-stage build** | A imagem final não tem SDK nem código-fonte: é menor e oferece menos ferramentas para um invasor |
+| `USER $APP_UID` | Roda com um usuário comum, já criado nas imagens oficiais do .NET 8+, e não como root |
+| Porta 8080 | Portas abaixo de 1024 exigem privilégios de root |
 | `UseAppHost=false` | Dispensa o executável nativo; a imagem já tem o `dotnet` |
-| `Dockerfile.dockerignore` | Exclui `bin/`, `obj/` e outros artefatos do contexto de build. O nome `<Dockerfile>.dockerignore` faz o Docker usá-lo só com esse Dockerfile |
+| `Dockerfile.dockerignore` | Exclui `bin/`, `obj/` e outros arquivos do que é enviado ao Docker. O nome `<Dockerfile>.dockerignore` faz o Docker usar esse arquivo só com esse Dockerfile |
 
-A imagem Docker serve para rodar localmente. Em produção, o pipeline publica o pacote da API direto no App Service, sem contêiner (ver [CI/CD e Deploy](CI-CD-e-Deploy)).
+A imagem Docker serve para rodar localmente. Em produção, o pipeline publica o pacote da API direto no App Service, sem contêiner (veja [CI/CD e Deploy](CI-CD-e-Deploy)).
 
 ---
 
-## Verificação automática
-
-Tudo o que esta página descreve é conferido a cada pull request pelo GitHub Actions:
+## Tudo isso é verificado a cada pull request
 
 | Verificação | Ferramenta |
 | --- | --- |
@@ -242,3 +289,28 @@ Tudo o que esta página descreve é conferido a cada pull request pelo GitHub Ac
 | Vulnerabilidades no código | CodeQL (`security-and-quality`) |
 
 Detalhes em [CI/CD e Deploy](CI-CD-e-Deploy).
+
+---
+
+## Experimente
+
+1. Troque `namespace PolicyDesk.Domain.Entities;` por `namespace PolicyDesk.Domain.Entities { ... }` em um arquivo e rode `dotnet build`. Leia o erro.
+2. Em qualquer método, declare uma variável que não é usada e rode o build.
+3. Abra o `Directory.Packages.props` e procure a versão do EF Core. Agora procure em um `.csproj`: não há versão.
+
+---
+
+## Resumo
+
+- Regras viram verificações automáticas: **analisadores**, **estilo no build** e **avisos como erros**.
+- Versões de pacotes e do SDK ficam **centralizadas** e fixadas.
+- Nomes e visibilidade seguem convenções que tornam o código previsível.
+- Comentários explicam o **porquê**.
+- Segurança é um conjunto de práticas pequenas, aplicadas em todas as camadas.
+
+## Para aprofundar
+
+- Documentação do .NET: "Code analysis in .NET" e "Central Package Management".
+- editorconfig.org.
+- *Clean Code*, Robert C. Martin, capítulos sobre nomes e comentários.
+- Próximo artigo sugerido: [CI/CD e Deploy](CI-CD-e-Deploy).

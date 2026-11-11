@@ -1,32 +1,70 @@
-# PolicyDesk — Wiki
+# PolicyDesk: aprenda backend com um sistema real
 
-Bem-vindo à documentação técnica do **PolicyDesk**, uma API REST em .NET 10 para gestão de seguros: segurados, apólices e o ciclo de vida de sinistros.
+Bem-vindo à wiki do **PolicyDesk**, uma API REST em .NET 10 para gestão de seguros: segurados, apólices e o ciclo de vida de sinistros.
 
-Esta wiki tem dois objetivos:
+Esta wiki não é um manual de referência. Ela é uma **série de artigos**, cada um sobre um tema, escritos para que qualquer pessoa consiga trabalhar no projeto ou estudar aquele assunto, **mesmo sem conhecer a tecnologia antes**. Todo artigo segue o mesmo caminho:
 
-1. **Documentar a aplicação**: como executar, como a API se comporta, quais regras de negócio existem e onde cada coisa mora no código.
-2. **Servir de material de estudo**: cada decisão de arquitetura e cada padrão de projeto usado é explicado com o problema que resolve, o código real do projeto, as alternativas e os custos envolvidos.
+1. **O problema**: por que aquilo existe.
+2. **O conceito**, explicado do zero, com analogias.
+3. **Como aparece no PolicyDesk**, com o código real.
+4. **Experimente**: exercícios práticos.
+5. **Resumo e leituras** para aprofundar.
 
 ---
 
 ## Por onde começar
 
-| Se você quer... | Leia |
-| --- | --- |
-| Entender o que o sistema faz e quais são as regras de negócio | [Visão Geral do Negócio](Visao-Geral-do-Negocio) |
-| Rodar o projeto na sua máquina | [Primeiros Passos](Primeiros-Passos) |
-| Entender como o código está organizado | [Arquitetura](Arquitetura) |
-| Estudar as entidades, invariantes e máquinas de estado | [Modelo de Domínio](Modelo-de-Dominio) |
-| **Estudar os padrões de projeto aplicados** | [Design Patterns](Design-Patterns) |
-| Entender o acesso a dados, concorrência e migrations | [Persistência e Banco de Dados](Persistencia-e-Banco-de-Dados) |
-| Consumir a API | [Referência da API](Referencia-da-API) |
-| Entender o contrato de erros | [Tratamento de Erros](Tratamento-de-Erros) |
-| Investigar uma requisição em produção | [Observabilidade](Observabilidade) |
-| Escrever ou entender os testes | [Estratégia de Testes](Estrategia-de-Testes) |
-| Conhecer as regras de qualidade do código | [Qualidade e Convenções](Qualidade-e-Convencoes) |
-| Implementar uma nova funcionalidade do zero | [Tutorial: Nova Funcionalidade](Tutorial-Nova-Funcionalidade) |
-| Entender o pipeline e publicar na Azure | [CI/CD e Deploy](CI-CD-e-Deploy) |
-| Consultar um termo | [Glossário](Glossario) |
+### Escolha sua trilha
+
+**🧭 "Nunca vi o projeto e quero entender o que ele faz"**
+
+1. [Entendendo o negócio](Visao-Geral-do-Negocio): o que é um seguro, e as regras que o sistema protege.
+2. [Primeiros passos](Primeiros-Passos): coloque o sistema para rodar e faça seu primeiro fluxo completo.
+3. [Referência da API](Referencia-da-API): como conversar com a API.
+
+**🛠️ "Vou trabalhar no código"**
+
+1. [Primeiros passos](Primeiros-Passos)
+2. [Arquitetura](Arquitetura): onde fica cada coisa, e por quê.
+3. [Modelo de domínio](Modelo-de-Dominio): onde moram as regras de negócio.
+4. [Qualidade e convenções](Qualidade-e-Convencoes): as regras que o build confere.
+5. [Estratégia de testes](Estrategia-de-Testes): como testar cada camada.
+6. [Tutorial: nova funcionalidade](Tutorial-Nova-Funcionalidade): pratique, do teste ao endpoint.
+
+**📚 "Quero estudar engenharia de software com um exemplo real"**
+
+1. [Arquitetura](Arquitetura): Clean Architecture sem caixinhas abstratas.
+2. [Modelo de domínio](Modelo-de-Dominio): entidades ricas, máquinas de estado, validação.
+3. [Design patterns](Design-Patterns): 34 padrões, cada um como um mini-artigo.
+4. [Persistência e banco de dados](Persistencia-e-Banco-de-Dados): ORM, concorrência, upsert e migrations.
+5. [Tratamento de erros](Tratamento-de-Erros) e [Observabilidade](Observabilidade).
+6. [CI/CD e deploy](CI-CD-e-Deploy): do commit à produção.
+
+**🚨 "Preciso investigar um problema"**
+
+1. [Observabilidade](Observabilidade): como seguir uma requisição pelo `traceId`.
+2. [Tratamento de erros](Tratamento-de-Erros): o que cada resposta de erro significa.
+
+---
+
+## Todos os artigos
+
+| Artigo | Do que trata | Você vai aprender |
+| --- | --- | --- |
+| [Entendendo o negócio](Visao-Geral-do-Negocio) | O domínio de seguros | Segurado, apólice, sinistro, as regras e os ciclos de vida |
+| [Primeiros passos](Primeiros-Passos) | Rodar o projeto | Docker, configuração, fail fast, seu primeiro fluxo com `curl` |
+| [Arquitetura](Arquitetura) | A organização do código | Regra de dependência, os projetos, o caminho de uma requisição, injeção de dependência |
+| [Modelo de domínio](Modelo-de-Dominio) | As regras no código | Modelo rico, máquina de estados, `DateOnly`, o relógio de negócio, validação de CPF e telefone |
+| [Persistência e banco de dados](Persistencia-e-Banco-de-Dados) | Como os dados são guardados | EF Core, mapeamento, paginação, concorrência otimista, upsert, migrations |
+| [Referência da API](Referencia-da-API) | Todos os endpoints | HTTP, códigos de status, paginação, exemplos de cada endpoint |
+| [Tratamento de erros](Tratamento-de-Erros) | Como a API falha | ProblemDetails, exceções de negócio, localização em português e inglês |
+| [Observabilidade](Observabilidade) | Enxergar o sistema por dentro | Logs, traces, métricas, OpenTelemetry, `traceId` |
+| [Design patterns](Design-Patterns) | Os padrões usados | 34 padrões, do Repository ao Test Data Builder |
+| [Estratégia de testes](Estrategia-de-Testes) | Como o código é testado | Pirâmide de testes, dublês, Testcontainers, relógio controlado, cobertura |
+| [Qualidade e convenções](Qualidade-e-Convencoes) | As regras do projeto | Analisadores, `.editorconfig`, nomes, segurança, Dockerfile |
+| [CI/CD e deploy](CI-CD-e-Deploy) | Do commit à produção | GitHub Actions, OIDC, Bicep, Azure App Service |
+| [Tutorial: nova funcionalidade](Tutorial-Nova-Funcionalidade) | Prática guiada | TDD atravessando todas as camadas |
+| [Glossário](Glossario) | Os termos usados | Vocabulário de negócio e técnico, com links |
 
 ---
 
@@ -46,13 +84,13 @@ flowchart LR
 
 | Item | Valor |
 | --- | --- |
-| Plataforma | .NET 10 / ASP.NET Core / C# 14 |
-| Banco de dados | PostgreSQL 17 (testes usam 16 via Testcontainers) |
-| ORM | Entity Framework Core 10 + Npgsql |
+| Plataforma | .NET 10, ASP.NET Core, C# 14 |
+| Banco de dados | PostgreSQL 17 (os testes usam o 16, via Testcontainers) |
+| Acesso a dados | Entity Framework Core 10 + Npgsql |
 | Estilo arquitetural | Clean Architecture com domínio rico |
 | Contrato da API | JSON em português, listagens paginadas, datas `DateOnly` |
 | Formato de erro | ProblemDetails (RFC 9457), mensagens em português (padrão) e inglês |
-| Observabilidade | OpenTelemetry (logs, traces, métricas) |
+| Observabilidade | OpenTelemetry (logs, traces e métricas) |
 | Testes | xUnit, Shouldly, Moq, Bogus, Testcontainers (mais de 460 testes) |
 | CI/CD | GitHub Actions, CodeQL, Dependabot |
 | Hospedagem | Azure App Service F1 + Azure Database for PostgreSQL (Bicep) |
@@ -60,16 +98,10 @@ flowchart LR
 
 ---
 
-## Roteiro de estudo sugerido
+## Como estudar com esta wiki
 
-Para quem está usando o projeto como material de aprendizado, a ordem abaixo vai do mais concreto ao mais abstrato:
-
-1. **[Primeiros Passos](Primeiros-Passos)**: suba a aplicação e faça algumas chamadas pelo Swagger.
-2. **[Visão Geral do Negócio](Visao-Geral-do-Negocio)**: entenda o problema antes da solução.
-3. **[Modelo de Domínio](Modelo-de-Dominio)**: leia `Claim.cs` junto com a página e observe como as regras ficam nas entidades.
-4. **[Arquitetura](Arquitetura)**: siga uma requisição do controller até o banco.
-5. **[Design Patterns](Design-Patterns)**: estude cada padrão já sabendo onde ele aparece.
-6. **[Persistência e Banco de Dados](Persistencia-e-Banco-de-Dados)**: concorrência otimista e upsert são os tópicos mais avançados.
-7. **[Estratégia de Testes](Estrategia-de-Testes)**: veja como cada camada é testada de forma diferente.
-8. **[Tutorial: Nova Funcionalidade](Tutorial-Nova-Funcionalidade)**: pratique implementando algo novo seguindo os mesmos padrões.
-9. **[CI/CD e Deploy](CI-CD-e-Deploy)**: veja como cada mudança é verificada e publicada.
+- **Leia com o código aberto ao lado.** Todo artigo aponta os arquivos reais; abra-os e compare.
+- **Faça os exercícios.** Cada artigo termina com uma seção "Experimente" ou "Para praticar". É ali que o conhecimento fixa.
+- **Use o depurador.** Coloque *breakpoints* e siga uma requisição pelo sistema; o artigo [Arquitetura](Arquitetura) mostra o caminho.
+- **Quebre as coisas de propósito.** Os testes vão avisar o que quebrou, e por quê.
+- **Consulte o [Glossário](Glossario)** sempre que um termo não estiver claro.
