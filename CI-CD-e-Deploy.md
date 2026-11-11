@@ -145,6 +145,8 @@ dotnet publish src/Backend/PolicyDesk.Api/PolicyDesk.Api.csproj \
   --configuration Release --output artifacts/api \
   -p:UseAppHost=false -p:SourceRevisionId=$GITHUB_SHA
 
+dotnet restore src/Backend/PolicyDesk.Infrastructure/PolicyDesk.Infrastructure.csproj --runtime linux-x64
+
 dotnet ef migrations bundle --self-contained --runtime linux-x64 \
   --project src/Backend/PolicyDesk.Infrastructure \
   --startup-project src/Backend/PolicyDesk.Infrastructure \
@@ -152,6 +154,8 @@ dotnet ef migrations bundle --self-contained --runtime linux-x64 \
 ```
 
 Gera dois artefatos: a API publicada e o **migrations bundle**, um executável autocontido com todas as migrations. O `SourceRevisionId` grava o commit na versão do assembly, o que permite saber exatamente qual código está no ar.
+
+O `dotnet restore --runtime linux-x64` antes do bundle é necessário: o `dotnet publish` restaura os pacotes sem um runtime específico, e o bundle autocontido precisa dos pacotes de `linux-x64`. Sem esse passo, o job falha com `NETSDK1047`.
 
 O princípio é **build once, deploy many**: o job de deploy não compila nada, só baixa o que foi gerado aqui.
 
