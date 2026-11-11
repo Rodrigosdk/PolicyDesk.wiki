@@ -222,7 +222,7 @@ Os grupos do Dependabot (`microsoft`, `opentelemetry`, `testes`) juntam pacotes 
 
 ```mermaid
 flowchart LR
-    subgraph RG["rg-policydesk (brazilsouth)"]
+    subgraph RG["rg-policydesk (westus2)"]
         PLAN["plan-policydesk-api-rodrigo<br/>App Service Plan F1 Linux"] --> APP["policydesk-api-rodrigo<br/>Web App .NET 10"]
         PG["psql-policydesk-api-rodrigo<br/>PostgreSQL 17 · B1ms"] --> DB[("policydesk")]
     end
@@ -267,7 +267,7 @@ Pré-requisitos: Azure CLI e GitHub CLI autenticados (`az login` e `gh auth logi
 
 O script, que pode ser rodado de novo sem duplicar nada:
 
-1. Cria o grupo de recursos `rg-policydesk` em `brazilsouth`.
+1. Cria o grupo de recursos `rg-policydesk` em `westus2` (oeste dos EUA). Veja abaixo por que essa região.
 2. Gera uma senha aleatória para o banco e aplica o `main.bicep` (banco, plano F1 e Web App, com a connection string configurada).
 3. Cria a identidade do GitHub Actions, a *federated credential* do environment `production` e o papel `Website Contributor` no Web App.
 4. Configura o environment `production` no GitHub para aceitar deploy só da `main`.
@@ -277,12 +277,21 @@ Depois disso, um merge em `main` publica a API em https://policydesk-api-rodrigo
 
 Variáveis opcionais: `APP_NAME` (padrão `policydesk-api-rodrigo`), `RESOURCE_GROUP`, `LOCATION`, `GITHUB_REPO` e `DB_ADMIN_PASSWORD`. Rodar o script de novo sem `DB_ADMIN_PASSWORD` **troca a senha do banco**, e o script atualiza ao mesmo tempo o Web App e o secret.
 
+### Por que West US 2, e não Brazil South?
+
+A escolha óbvia para usuários brasileiros seria `brazilsouth`, mas a assinatura do projeto só recebeu cota de F1 em `westus2`. Duas regras guiaram a decisão:
+
+- **A API e o banco ficam na mesma região.** Uma requisição faz várias consultas ao banco; se cada uma cruzasse o continente (uns 150 ms a mais por ida e volta), uma requisição simples levaria segundos.
+- **A distância até o usuário pesa uma vez por requisição.** Um usuário no Brasil espera cerca de 150 ms a mais por requisição, um custo aceitável para um ambiente gratuito de demonstração.
+
+Para mover tudo para outra região, basta liberar a cota de F1 nela e rodar `LOCATION=<região> ./infra/bootstrap.sh` em um grupo de recursos novo (ou depois de apagar o atual).
+
 ### Problemas comuns
 
 | Erro | Causa | Solução |
 | --- | --- | --- |
 | `A conta logada não tem assinatura da Azure` | `az login` com uma conta sem assinatura | Criar uma assinatura e fazer `az login` de novo |
-| `Current Limit (F1 VMs): 0` | Assinaturas novas vêm com cota zero de App Service | Pedir a cota no portal: **Quotas › App Service**, região Brazil South, limite 1 para F1 |
+| `Current Limit (F1 VMs): 0` | Assinaturas novas vêm com cota zero de App Service, e a cota é liberada **por região** | Pedir a cota no portal (**Quotas › App Service**, limite 1 para F1) e rodar o script com `LOCATION=<região liberada>` |
 | `The selected region is currently not accepting new customers` | Região sem capacidade para assinaturas novas | Usar outra região com `LOCATION=...` |
 | Smoke test falha com 503 | A API subiu, mas não alcança o banco | Conferir o firewall do PostgreSQL e o secret `DATABASE_CONNECTION_STRING` |
 | Migrations falham com timeout | O runner não alcança o banco | Conferir a regra `AllowAllAzureServicesAndResourcesWithinAzureIps` |
