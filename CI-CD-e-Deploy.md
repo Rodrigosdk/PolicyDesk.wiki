@@ -212,7 +212,7 @@ O App Service também sabe rodar uma aplicação .NET publicada diretamente (o m
 | Igualdade com o ambiente local | **A mesma imagem** do `docker compose`: mesmo sistema, mesmo usuário sem root, mesma porta | O App Service usa o próprio ambiente |
 | Portabilidade | A imagem roda em qualquer nuvem ou servidor com Docker | Preso ao App Service |
 | Rollback | Trocar a tag | Republicar o pacote antigo |
-| Atualizações de segurança do sistema e do runtime | Responsabilidade do projeto: o Dependabot atualiza as imagens base do Dockerfile | Feitas pela Microsoft |
+| Atualizações de segurança do sistema e do runtime | Responsabilidade do projeto: a tag `10.0` aponta sempre para a correção mais recente, e cada build do CD baixa a imagem atualizada | Feitas pela Microsoft |
 | Primeira inicialização | Mais lenta: o App Service precisa baixar a imagem | Mais rápida |
 
 Custo: zero. O GitHub Container Registry não cobra por imagens **públicas**, e o plano F1 aceita contêineres.
@@ -261,6 +261,12 @@ Os valores ficam no environment `production`:
 | Dependabot | Semanalmente | PRs com atualizações de NuGet, Actions e imagens Docker, agrupadas e apontadas para `developer` |
 
 Os grupos do Dependabot (`microsoft`, `opentelemetry`, `testes`) juntam pacotes que costumam ser atualizados juntos. Uma versão nova do EF Core chega em um PR só, e não em seis.
+
+O Dependabot **não sobe a versão principal do .NET**. Ele ignora as atualizações de versão principal dos pacotes `Microsoft.*`, `System.*`, `Npgsql*` e `Swashbuckle.*`, do `dotnet-ef` e das imagens `dotnet/*`. Correções e versões menores (10.0.x, 10.x) continuam chegando normalmente.
+
+O motivo: esses pacotes acompanham a versão do .NET, e trocar de versão principal mexe ao mesmo tempo no `TargetFramework`, no `global.json`, nas imagens do Dockerfile e nos pacotes. Feito aos pedaços, em PRs separados, o resultado quebra. Um exemplo: uma imagem `aspnet:11.0` não roda uma API `net10.0`, e o CI não percebe, porque testa o código e não o contêiner. A migração de versão do .NET é feita à mão, num PR único. Quando chegar a hora, basta remover essas regras do `.github/dependabot.yml`.
+
+O Dependabot lê o `dependabot.yml` do branch padrão (`main`). Uma mudança nas regras só vale depois de chegar ao `main`.
 
 ---
 

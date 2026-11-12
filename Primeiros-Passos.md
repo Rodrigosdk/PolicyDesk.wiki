@@ -40,7 +40,7 @@ flowchart LR
 Dois arquivos na raiz garantem que todo mundo use as mesmas versões das ferramentas:
 
 - **`global.json`** diz qual SDK do .NET usar (`10.0.100` ou mais novo dentro do .NET 10). Se você tiver o .NET 9 instalado, o comando `dotnet` vai avisar que falta o 10, em vez de compilar com a versão errada.
-- **`.config/dotnet-tools.json`** é o *manifesto de ferramentas locais*. Ele declara o `dotnet-ef` na versão 10.0.14. Você não instala nada globalmente: basta rodar `dotnet tool restore` na pasta do projeto.
+- **`.config/dotnet-tools.json`** é o *manifesto de ferramentas locais*. Ele declara o `dotnet-ef` na versão 10.0.15. Você não instala nada globalmente: basta rodar `dotnet tool restore` na pasta do projeto.
 
 ---
 
