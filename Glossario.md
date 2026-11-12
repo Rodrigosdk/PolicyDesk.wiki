@@ -32,7 +32,9 @@ Os termos de negócio e técnicos usados no PolicyDesk e nesta wiki, cada um com
 | **Agregado** | Grupo de objetos tratado como unidade de consistência, acessado por uma raiz | [Modelo de Domínio](Modelo-de-Dominio#agregados-onde-termina-cada-entidade) |
 | **Always-Valid** | Princípio de que uma entidade nunca existe em estado inválido | [Design Patterns](Design-Patterns#always-valid-entity-e-guard-clauses) |
 | **Anemic Domain Model** | Antipadrão em que entidades só têm dados e a lógica fica em serviços | [Design Patterns](Design-Patterns#domínio-rico-vs-domínio-anêmico) |
-| **Artefato** | Resultado empacotado de um job do pipeline (a API publicada, o bundle de migrations), reaproveitado nos jobs seguintes | [CI/CD e Deploy](CI-CD-e-Deploy) |
+| **Artefato** | Resultado empacotado de um job do pipeline (o bundle de migrations, o relatório de cobertura), reaproveitado nos jobs seguintes | [CI/CD e Deploy](CI-CD-e-Deploy) |
+| **GHCR** | *GitHub Container Registry* (`ghcr.io`): o registro de imagens Docker do GitHub, onde fica a imagem da API | [CI/CD e Deploy](CI-CD-e-Deploy#2-bundle-de-migrations-e-imagem-docker-em-paralelo) |
+| **Imagem Docker** | Pacote com a aplicação e tudo de que ela precisa para rodar, gerado a partir do Dockerfile | [Qualidade e Convenções](Qualidade-e-Convencoes#o-dockerfile-explicado) |
 | **AsNoTracking** | Consulta do EF Core que não registra as entidades no change tracker | [Persistência](Persistencia-e-Banco-de-Dados#rastreamento-o-ef-core-está-vigiando-seus-objetos) |
 | **Captive dependency** | Serviço de vida longa que prende uma dependência de vida curta | [Arquitetura](Arquitetura#por-que-scoped-e-por-que-não-singleton-ou-transient) |
 | **CD** | *Continuous Delivery/Deployment*: publicação automática de cada versão aprovada | [CI/CD e Deploy](CI-CD-e-Deploy) |

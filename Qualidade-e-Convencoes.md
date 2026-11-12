@@ -275,7 +275,7 @@ O arquivo tem dois `FROM`, ou seja, dois **estágios**:
 | `UseAppHost=false` | Dispensa o executável nativo; a imagem já tem o `dotnet` |
 | `Dockerfile.dockerignore` | Exclui `bin/`, `obj/` e outros arquivos do que é enviado ao Docker. O nome `<Dockerfile>.dockerignore` faz o Docker usar esse arquivo só com esse Dockerfile |
 
-A imagem Docker serve para rodar localmente. Em produção, o pipeline publica o pacote da API direto no App Service, sem contêiner (veja [CI/CD e Deploy](CI-CD-e-Deploy)).
+**É a mesma imagem nos dois lugares.** O `docker compose` usa este Dockerfile para rodar localmente, e o pipeline de CD usa o mesmo arquivo para gerar a imagem que vai para produção, publicada no GitHub Container Registry. O que roda na Azure é o que roda na sua máquina (veja [CI/CD e Deploy](CI-CD-e-Deploy#2-bundle-de-migrations-e-imagem-docker-em-paralelo)).
 
 ---
 

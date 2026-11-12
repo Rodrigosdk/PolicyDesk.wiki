@@ -89,7 +89,7 @@ O formato completo e suas garantias estão em [Tratamento de Erros](Tratamento-d
 | `dotnet run` | `http://localhost:5045` |
 | Produção | `https://policydesk-api-rodrigo.azurewebsites.net` |
 
-A documentação interativa (`/swagger`) e a especificação OpenAPI (`/openapi/v1.json`) ficam ligadas em Development e em qualquer ambiente com `Swagger:Enabled=true` (variável `Swagger__Enabled`). Em produção a flag vem ligada, para que a API possa ser testada direto pelo navegador: a raiz `/` redireciona para o `/swagger`. Para desligar, basta remover a variável.
+A documentação interativa (`/swagger`) e a especificação OpenAPI (`/openapi/v1.json`) ficam ligadas em Development e em qualquer ambiente com `Swagger:Enabled=true` (variável `Swagger__Enabled`). Em produção a flag vem ligada pelo Bicep, para que a API possa ser testada direto pelo navegador: a raiz `/` redireciona para o `/swagger`. Para desligar, basta remover a variável.
 
 ### Regras que valem para todos os endpoints
 
