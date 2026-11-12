@@ -250,7 +250,7 @@ app.UseCorrelationIdHeader();   // 1. garante o X-Trace-Id em toda resposta
 app.UseHttpLogging();           // 2. registra método, rota, status e duração
 app.UseErrorHandling();         // 3. rede de segurança para exceções
 app.UseRequestLocalization();   // 4. define o idioma a partir do Accept-Language
-// Swagger (só em Development)
+// Swagger (em Development ou com Swagger:Enabled=true)
 app.UseHttpsRedirection();
 app.UseAuthorization();
 app.MapControllers();

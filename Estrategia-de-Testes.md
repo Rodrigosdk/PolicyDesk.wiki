@@ -435,7 +435,7 @@ Cobertura é um bom **alarme**, mas um péssimo **objetivo**:
 
 - **Baixa cobertura** mostra código que nenhum teste executa. Isso vale investigar.
 - **Alta cobertura não prova que os testes são bons.** Um teste que chama um método sem conferir nada aumenta a cobertura e não protege nada.
-- **A Api tem cobertura menor** porque inclui código gerado pelo compilador (logs, expressões regulares, OpenAPI) e caminhos que só existem em Development, como o Swagger.
+- **A Api tem cobertura menor** porque inclui código gerado pelo compilador (logs, expressões regulares, OpenAPI) e caminhos que os testes não ligam, como o Swagger.
 
 Use a cobertura para encontrar regras sem teste, e não como meta a ser batida.
 

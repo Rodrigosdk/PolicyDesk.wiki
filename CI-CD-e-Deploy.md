@@ -241,7 +241,8 @@ flowchart LR
 | Firewall do banco | `AllowAllAzureServicesAndResourcesWithinAzureIps` | O App Service e os runners do GitHub (que rodam na Azure) alcançam o banco sem abrir para a internet toda. Rede privada exigiria um plano pago |
 | App Service Plan | `F1`, Linux | Gratuito |
 | Web App | `DOTNETCORE\|10.0`, `httpsOnly`, TLS 1.2, FTP desligado | Só HTTPS, sem protocolos legados |
-| `ASPNETCORE_ENVIRONMENT` | `Production` | Sem Swagger e sem migrations na inicialização |
+| `ASPNETCORE_ENVIRONMENT` | `Production` | Sem migrations na inicialização |
+| `Swagger__Enabled` | `true` | Liga o Swagger em produção e redireciona a raiz `/` para ele, para que a API possa ser testada pelo navegador |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` | O App Service termina o TLS no balanceador. Sem isso, a API acharia que a requisição chegou por HTTP |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` | O pacote já chega compilado; o App Service não tenta compilar de novo |
 | Connection string | Tipo `Custom`, nome `DbConnection` | Vira a variável `CUSTOMCONNSTR_DbConnection`, que o ASP.NET Core lê como `ConnectionStrings:DbConnection` |

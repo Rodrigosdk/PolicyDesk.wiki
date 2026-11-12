@@ -73,7 +73,7 @@ Quando aparecer no terminal algo como `Now listening on: http://[::]:8080`, abra
 - http://localhost:8080/swagger: o **Swagger UI**, uma página que lista todos os endpoints e deixa você testá-los clicando em "Try it out".
 - http://localhost:8080/health: deve mostrar `Healthy`.
 
-> A API roda no ambiente `Development` dentro do Compose. Nesse ambiente, o Swagger fica disponível e as **migrations** (os comandos que criam as tabelas) rodam sozinhas quando a API sobe. Em produção, nenhuma das duas coisas acontece.
+> A API roda no ambiente `Development` dentro do Compose. Nesse ambiente, o Swagger fica disponível e as **migrations** (os comandos que criam as tabelas) rodam sozinhas quando a API sobe. Em produção, as migrations não rodam ao subir, e o Swagger só aparece porque a variável `Swagger__Enabled` vem ligada.
 
 Para parar, aperte `Ctrl+C`. Para apagar os contêineres, use `docker compose -f docker/compose.yml down`. Os dados continuam no volume. Para apagar também os dados, acrescente `-v`.
 
@@ -138,7 +138,7 @@ As chaves usam `:` para indicar hierarquia (`ConnectionStrings:DbConnection`). E
 | --- | --- | --- |
 | `ConnectionStrings:DbConnection` | Sim | Onde está o PostgreSQL e como entrar nele |
 | `Business:TimeZone` | Sim (já vem no `appsettings.json`) | O fuso usado para decidir que dia é hoje. Padrão: `America/Sao_Paulo` |
-| `ASPNETCORE_ENVIRONMENT` | Não | `Development` liga o Swagger e os logs legíveis. Fora de `Production`, as migrations rodam ao subir |
+| `ASPNETCORE_ENVIRONMENT` | Não | `Development` liga o Swagger e os logs legíveis (em outros ambientes, o Swagger depende de `Swagger__Enabled=true`). Fora de `Production`, as migrations rodam ao subir |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Não | Para onde enviar logs, traces e métricas. Sem ela, nada é enviado |
 | `POSTGRES_PASSWORD` | Não | A senha do banco no Docker Compose. Padrão: `policy-desk-local` |
 
