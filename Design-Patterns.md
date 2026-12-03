@@ -1174,6 +1174,7 @@ switch (registration.Result)
 | --- | --- | --- | --- |
 | `DbUpdateConcurrencyException` | Nenhuma linha afetada no UPDATE com versão | `ConflictException` | 409 |
 | `PostgresException` 23505 no `IX_policyholders_email_active` | Violação do índice único | `ErrorOnValidationException` | 400 |
+| `PostgresException` 23505 no `IX_users_email_active` | Dois cadastros simultâneos com o mesmo e-mail | `ErrorOnValidationException` | 400 |
 
 O filtro `when`, com *pattern matching*, só captura a exceção **exata**:
 
@@ -1257,7 +1258,7 @@ app.Use((context, next) =>
 
 **O problema.** Sem um ponto central, cada controller teria um `try/catch` traduzindo exceções em status HTTP, cada um de um jeito, e um controller esquecido devolveria um 500 com detalhes internos.
 
-**A solução.** Um único filtro, registrado para todos os controllers, com a tabela "tipo de exceção → status HTTP".
+**A solução.** Um único filtro, registrado para todos os controllers, que transforma qualquer exceção em uma resposta no formato padrão.
 
 **No PolicyDesk.**
 
@@ -1268,10 +1269,7 @@ public class ExceptionFilter(ProblemDetailsFactory problemDetailsFactory, ILogge
     {
         switch (context.Exception)
         {
-            case ErrorOnValidationException e: SetErrorResult(context, 400, e.GetErrors()); break;
-            case DomainRuleException e:        SetErrorResult(context, 400, [e.Message]); break;
-            case NotFoundException e:          SetErrorResult(context, 404, [e.Message]); break;
-            case ConflictException e:          SetErrorResult(context, 409, [e.Message]); break;
+            case PolicyDeskException e:        SetErrorResult(context, (int)e.GetStatusCode(), e.GetErrorMessages()); break;
             case BadHttpRequestException e:    SetErrorResult(context, e.StatusCode, [INVALID_REQUEST]); break;
             case OperationCanceledException when context.HttpContext.RequestAborted.IsCancellationRequested:
                 context.Result = new StatusCodeResult(499); break;
@@ -1291,13 +1289,13 @@ Registrado para todos os controllers:
 builder.Services.AddControllers(options => options.Filters.Add<ExceptionFilter>());
 ```
 
-O domínio e a aplicação lançam exceções **com significado** ("não encontrado", "conflito"), sem saber nada de HTTP. Só o filtro sabe que `NotFoundException` significa 404. Trocar a API REST por outra tecnologia exigiria só um novo tradutor.
+O domínio e a aplicação lançam exceções **com significado** ("não encontrado", "conflito"). Cada exceção do projeto declara o próprio status (`NotFoundException` devolve 404 em `GetStatusCode()`) e as próprias mensagens, então o filtro tem **um único `case`** para todas elas. O preço é o projeto de exceções conhecer `HttpStatusCode`; trocar a API REST por outra tecnologia exigiria um novo tradutor, que simplesmente ignoraria esse status.
 
 **Segurança.** No `default`, o detalhe da exceção vai **só para o log**. O cliente recebe uma mensagem genérica e o `traceId`.
 
 **Custos e alternativas.** O filtro só pega exceções lançadas **dentro do MVC**. Para exceções em middlewares, existe a rede de segurança `UseExceptionHandler()`. Uma alternativa moderna ao filtro é implementar `IExceptionHandler` (ASP.NET Core 8+), que funciona no nível de middleware e cobre os dois casos.
 
-**Para praticar.** Crie uma exceção `ForbiddenException` e faça o filtro responder 403. Quantos arquivos você alterou?
+**Para praticar.** Crie uma exceção `ForbiddenException` que responda 403. Quantos arquivos você alterou? (Dica: o filtro não é um deles.)
 
 ---
 
@@ -1895,7 +1893,7 @@ A convenção de nomes, `Deve_<Resultado>_Quando_<Condição>`, transforma o nom
 | Pipeline de Middlewares | `Program.cs`, `Observability/CorrelationId.cs` |
 | Exception Filter | `Api/Filters/ExceptionFilter.cs` |
 | Problem Details | `Api/Errors/ProblemDetailsSetup.cs` |
-| Options Pattern | `Infrastructure/Configuration/DatabaseOptions.cs`, `BusinessOptions.cs` |
+| Options Pattern | `Infrastructure/Configuration/DatabaseOptions.cs`, `BusinessOptions.cs`, `JwtOptions.cs` |
 | Relógio injetável | `Domain/SeedWorks/BusinessClock.cs`, `Infrastructure/DependencyInjectionExtension.cs` |
 | Source-Generated Logging | `Application/Logging/ApplicationLogs.cs`, `Api/Logging/ApiLogs.cs` |
 | Normalização na borda | `Api/Converters/StringConverter.cs` |

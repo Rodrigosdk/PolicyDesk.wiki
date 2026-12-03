@@ -31,14 +31,19 @@ Os termos de negócio e técnicos usados no PolicyDesk e nesta wiki, cada um com
 | --- | --- | --- |
 | **Agregado** | Grupo de objetos tratado como unidade de consistência, acessado por uma raiz | [Modelo de Domínio](Modelo-de-Dominio#agregados-onde-termina-cada-entidade) |
 | **Always-Valid** | Princípio de que uma entidade nunca existe em estado inválido | [Design Patterns](Design-Patterns#always-valid-entity-e-guard-clauses) |
+| **Argon2id** | Função de hash lenta de propósito, recomendada para guardar senhas; resiste a ataques com placas de vídeo | [Autenticação e usuários](Autenticacao-e-Usuarios#senhas-nunca-são-guardadas-só-o-hash-delas) |
+| **Autenticação** | Confirmar quem está fazendo a requisição | [Autenticação e usuários](Autenticacao-e-Usuarios) |
+| **Autorização** | Decidir se quem está autenticado pode fazer a operação pedida | [Autenticação e usuários](Autenticacao-e-Usuarios) |
 | **Anemic Domain Model** | Antipadrão em que entidades só têm dados e a lógica fica em serviços | [Design Patterns](Design-Patterns#domínio-rico-vs-domínio-anêmico) |
 | **Artefato** | Resultado empacotado de um job do pipeline (o bundle de migrations, o relatório de cobertura), reaproveitado nos jobs seguintes | [CI/CD e Deploy](CI-CD-e-Deploy) |
 | **GHCR** | *GitHub Container Registry* (`ghcr.io`): o registro de imagens Docker do GitHub, onde fica a imagem da API | [CI/CD e Deploy](CI-CD-e-Deploy#2-bundle-de-migrations-e-imagem-docker-em-paralelo) |
 | **Imagem Docker** | Pacote com a aplicação e tudo de que ela precisa para rodar, gerado a partir do Dockerfile | [Qualidade e Convenções](Qualidade-e-Convencoes#o-dockerfile-explicado) |
 | **AsNoTracking** | Consulta do EF Core que não registra as entidades no change tracker | [Persistência](Persistencia-e-Banco-de-Dados#rastreamento-o-ef-core-está-vigiando-seus-objetos) |
+| **Bearer token** | Token enviado no cabeçalho `Authorization: Bearer ...`; quem o porta é tratado como o dono | [Autenticação e usuários](Autenticacao-e-Usuarios#o-token-um-crachá-que-a-api-consegue-conferir-sozinha) |
 | **Captive dependency** | Serviço de vida longa que prende uma dependência de vida curta | [Arquitetura](Arquitetura#por-que-scoped-e-por-que-não-singleton-ou-transient) |
 | **CD** | *Continuous Delivery/Deployment*: publicação automática de cada versão aprovada | [CI/CD e Deploy](CI-CD-e-Deploy) |
 | **Change tracker** | Mecanismo do EF Core que detecta alterações em entidades carregadas | [Persistência](Persistencia-e-Banco-de-Dados) |
+| **Claim (de um token)** | Uma afirmação dentro de um JWT, como `sub` (o id do usuário) ou `exp` (a validade). Não confundir com `Claim`, o sinistro | [Autenticação e usuários](Autenticacao-e-Usuarios#jwt-o-formato-do-token) |
 | **Check constraint** | Restrição do banco que recusa valores fora de uma condição (`status IN (...)`) | [Persistência](Persistencia-e-Banco-de-Dados#status-como-texto-protegido-por-check-constraint) |
 | **CI** | *Continuous Integration*: build e testes automáticos a cada mudança | [CI/CD e Deploy](CI-CD-e-Deploy) |
 | **Composition Root** | Ponto único em que o grafo de dependências é montado | [Design Patterns](Design-Patterns#composition-root) |
@@ -48,12 +53,15 @@ Os termos de negócio e técnicos usados no PolicyDesk e nesta wiki, cada um com
 | **DTO** | *Data Transfer Object*: objeto só de dados para cruzar fronteiras | [Design Patterns](Design-Patterns#dto-e-mapeamento-manual) |
 | **E.164** | Formato internacional de telefone: `+`, código do país e número, só com dígitos (`+5511987654321`) | [Modelo de Domínio](Modelo-de-Dominio#phonevalidator) |
 | **Fail fast** | Falhar o quanto antes, com erro claro, em vez de seguir com estado inválido | [Primeiros Passos](Primeiros-Passos#fail-fast-a-aplicação-se-recusa-a-subir-mal-configurada) |
+| **Fallback policy** | Política de autorização aplicada a todo endpoint sem atributo próprio; no PolicyDesk, exige usuário autenticado | [Autenticação e usuários](Autenticacao-e-Usuarios#a-validação-todo-endpoint-nasce-protegido) |
 | **Guard clause** | Verificação de pré-condição no início de um método, com saída antecipada | [Design Patterns](Design-Patterns#always-valid-entity-e-guard-clauses) |
+| **Hash de senha** | Conta de mão única aplicada à senha antes de guardá-la; no login, a senha digitada passa pela mesma conta e os resultados são comparados | [Autenticação e usuários](Autenticacao-e-Usuarios#senhas-nunca-são-guardadas-só-o-hash-delas) |
 | **Health check** | Endpoint que informa se a aplicação e suas dependências estão operacionais | [Observabilidade](Observabilidade#health-check-você-está-vivo) |
 | **Idempotente** | Operação que produz o mesmo resultado se repetida | [Primeiros Passos](Primeiros-Passos#migrations-mudando-a-estrutura-do-banco) |
 | **Índice parcial** | Índice do PostgreSQL que cobre só as linhas que atendem a um `WHERE` | [Persistência](Persistencia-e-Banco-de-Dados#índices) |
 | **Invariante** | Condição que deve ser sempre verdadeira para um objeto | [Modelo de Domínio](Modelo-de-Dominio) |
 | **ISP** | *Interface Segregation Principle*: clientes não devem depender do que não usam | [Design Patterns](Design-Patterns#solid-no-policydesk) |
+| **JWT** | *JSON Web Token* (RFC 7519): token com cabeçalho, carga e assinatura, usado como credencial nas requisições | [Autenticação e usuários](Autenticacao-e-Usuarios#jwt-o-formato-do-token) |
 | **LGPD** | Lei Geral de Proteção de Dados (Lei nº 13.709/2018) | [Observabilidade](Observabilidade#logs-o-diário-de-bordo) |
 | **Lost update** | Anomalia em que uma gravação concorrente sobrescreve outra sem perceber | [Design Patterns](Design-Patterns#optimistic-offline-lock) |
 | **Migrations bundle** | Executável autocontido do EF Core que aplica as migrations pendentes | [Persistência](Persistencia-e-Banco-de-Dados#o-migrations-bundle) |
@@ -63,6 +71,7 @@ Os termos de negócio e técnicos usados no PolicyDesk e nesta wiki, cada um com
 | **Paginação por offset** | Paginação com `Skip`/`Take`: pula as linhas das páginas anteriores | [Persistência](Persistencia-e-Banco-de-Dados#paginação-não-traga-a-tabela-inteira) |
 | **Persistence ignorance** | Domínio que não conhece a forma como é persistido | [Persistência](Persistencia-e-Banco-de-Dados#o-mapeamento-dizendo-ao-ef-como-cada-classe-vira-tabela) |
 | **ProblemDetails** | Formato padrão de erro em APIs HTTP (RFC 9457) | [Tratamento de Erros](Tratamento-de-Erros) |
+| **Salt** | Valor aleatório misturado a cada senha antes do hash, para que senhas iguais tenham hashes diferentes | [Autenticação e usuários](Autenticacao-e-Usuarios#senhas-nunca-são-guardadas-só-o-hash-delas) |
 | **Scoped** | Tempo de vida de DI: uma instância por requisição | [Arquitetura](Arquitetura#por-que-scoped-e-por-que-não-singleton-ou-transient) |
 | **Singleton** | Tempo de vida de DI: uma instância para a aplicação inteira | [Arquitetura](Arquitetura#por-que-scoped-e-por-que-não-singleton-ou-transient) |
 | **Shadow property** | Propriedade que existe no modelo do EF Core mas não na classe C# | [Persistência](Persistencia-e-Banco-de-Dados#concorrência-otimista-quando-duas-pessoas-mexem-no-mesmo-dado) |

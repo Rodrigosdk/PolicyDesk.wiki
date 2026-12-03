@@ -4,7 +4,7 @@
 >
 > **Pré-requisitos:** saber o que é uma exceção (`throw`/`catch`). A [Referência da API](Referencia-da-API) explica os códigos HTTP.
 >
-> **O que você vai aprender:** por que erros merecem um contrato próprio, o padrão ProblemDetails, como o código lança erros sem saber de HTTP, como um único lugar os traduz, o que acontece com erros inesperados e como as mensagens são traduzidas para inglês.
+> **O que você vai aprender:** por que erros merecem um contrato próprio, o padrão ProblemDetails, como o código lança erros com significado de negócio, como um único lugar os traduz, o que acontece com erros inesperados e como as mensagens são traduzidas para inglês.
 
 ---
 
@@ -75,11 +75,11 @@ if (!response.ok) {
 
 ---
 
-## Lançando erros sem saber de HTTP
+## Lançando erros com significado de negócio
 
 ### As exceções do projeto
 
-O domínio e os casos de uso **não sabem que existe HTTP**. Eles descrevem *o que* aconteceu, lançando exceções com significado de negócio. O projeto `src/Shared/PolicyDesk.Exception` define a família:
+O domínio e os casos de uso descrevem *o que* aconteceu, lançando exceções com significado de negócio. O projeto `src/Shared/PolicyDesk.Exception` define a família. Cada exceção sabe duas coisas: o **status HTTP** que representa e a **lista de mensagens** que vai para o cliente.
 
 ```mermaid
 classDiagram
@@ -87,29 +87,48 @@ classDiagram
     class Exception
     class PolicyDeskException {
         <<abstract>>
+        +GetStatusCode() HttpStatusCode
+        +GetErrorMessages() List~string~
     }
-    class ErrorOnValidationException {
-        +GetErrors() List~string~
-    }
+    class ErrorOnValidationException
     class DomainRuleException
     class NotFoundException
+    class UnauthorizedException
     class ConflictException
 
     Exception <|-- PolicyDeskException
     PolicyDeskException <|-- ErrorOnValidationException
     PolicyDeskException <|-- DomainRuleException
     PolicyDeskException <|-- NotFoundException
+    PolicyDeskException <|-- UnauthorizedException
     PolicyDeskException <|-- ConflictException
 ```
 
-| Exceção | Significa | Quem lança | Vira |
+```csharp
+public abstract class PolicyDeskException(string message) : System.Exception(message)
+{
+    public abstract HttpStatusCode GetStatusCode();
+    public abstract List<string> GetErrorMessages();
+}
+
+public class NotFoundException(string message) : PolicyDeskException(message)
+{
+    public override HttpStatusCode GetStatusCode() => HttpStatusCode.NotFound;
+    public override List<string> GetErrorMessages() => [Message];
+}
+```
+
+| Exceção | Significa | Quem lança | `GetStatusCode()` |
 | --- | --- | --- | --- |
 | `ErrorOnValidationException` | Dados de entrada inválidos; pode carregar **vários** erros | Casos de uso, `UnitOfWork` | 400 |
 | `DomainRuleException` | Uma regra de negócio foi violada, ou uma transição de estado é proibida | Entidades e validadores | 400 |
 | `NotFoundException` | O recurso não existe | Casos de uso | 404 |
+| `UnauthorizedException` | Credenciais inválidas no login | `LoginUseCase` | 401 |
 | `ConflictException` | O registro mudou entre a leitura e a gravação | `UnitOfWork` | 409 |
 
-Por que separar assim? Porque cada camada fala da sua responsabilidade. A entidade `Claim` diz "não posso ser aprovada agora"; ela não sabe, e não precisa saber, que isso vira um `400`. Se amanhã o mesmo caso de uso for exposto por outra tecnologia (gRPC, uma fila de mensagens, uma linha de comando), as exceções continuam as mesmas, e só o "tradutor" muda.
+Por que separar assim? Porque cada camada fala da sua responsabilidade. A entidade `Claim` diz "não posso ser aprovada agora", lançando uma `DomainRuleException`; ela não escolhe o status, porque quem decide que esse tipo de erro é um `400` é a própria exceção, em um lugar só.
+
+> 💡 **Uma concessão.** O status HTTP mora na exceção, então o projeto `Exception` conhece o `System.Net.HttpStatusCode`. Em troca, criar um tipo novo de erro é criar **uma classe**, sem mexer no tradutor. A alternativa mais pura seria o tradutor manter a tabela "exceção → status" sozinho, como o PolicyDesk fazia antes; o custo era um `case` novo no filtro para cada exceção nova. Se a aplicação for exposta por outra tecnologia (gRPC, uma fila), o `GetStatusCode()` simplesmente não é usado. Veja também [Arquitetura › Concessões conscientes](Arquitetura#concessões-conscientes).
 
 ### Vários erros de uma vez
 
@@ -135,11 +154,13 @@ public class ErrorOnValidationException(List<string> errors) : PolicyDeskExcepti
 {
     public ErrorOnValidationException(string error) : this([error]) { }
 
-    public List<string> GetErrors() => errors;
+    public override HttpStatusCode GetStatusCode() => HttpStatusCode.BadRequest;
+
+    public override List<string> GetErrorMessages() => errors;
 }
 ```
 
-Um detalhe útil: a mensagem da exceção (`Message`) junta os erros com `"; "`. Ferramentas que leem qualquer exceção como `System.Exception` (logs, monitoramento) mostram todos os erros, enquanto o tradutor usa `GetErrors()` para montar a lista da resposta.
+Um detalhe útil: a mensagem da exceção (`Message`) junta os erros com `"; "`. Ferramentas que leem qualquer exceção como `System.Exception` (logs, monitoramento) mostram todos os erros, enquanto o tradutor usa `GetErrorMessages()` para montar a lista da resposta. As outras exceções devolvem uma lista com uma mensagem só, a própria `Message`.
 
 As entidades, ao contrário, param no primeiro erro (`DomainRuleException`). Elas são a última linha de defesa, e não precisam ser amigáveis: se a validação da aplicação funcionou, a entidade nunca recebe dados inválidos.
 
@@ -167,22 +188,13 @@ flowchart TD
 
 ### 1. O `ExceptionFilter`: o tradutor principal
 
-Um **filtro de exceção** do ASP.NET é chamado sempre que um controller lança uma exceção. O do PolicyDesk é um grande `switch` sobre o tipo da exceção:
+Um **filtro de exceção** do ASP.NET é chamado sempre que um controller lança uma exceção. O do PolicyDesk é um `switch` sobre o tipo da exceção:
 
 ```csharp
 switch (context.Exception)
 {
-    case ErrorOnValidationException errorOnValidationException:
-        SetErrorResult(context, StatusCodes.Status400BadRequest, errorOnValidationException.GetErrors());
-        break;
-    case DomainRuleException domainRuleException:
-        SetErrorResult(context, StatusCodes.Status400BadRequest, [domainRuleException.Message]);
-        break;
-    case NotFoundException notFoundException:
-        SetErrorResult(context, StatusCodes.Status404NotFound, [notFoundException.Message]);
-        break;
-    case ConflictException conflictException:
-        SetErrorResult(context, StatusCodes.Status409Conflict, [conflictException.Message]);
+    case PolicyDeskException policyDeskException:
+        SetErrorResult(context, (int)policyDeskException.GetStatusCode(), policyDeskException.GetErrorMessages());
         break;
     case BadHttpRequestException badHttpRequestException:
         SetErrorResult(context, badHttpRequestException.StatusCode, [ResourcesMessageException.INVALID_REQUEST]);
@@ -200,7 +212,7 @@ switch (context.Exception)
 
 Repare em três coisas:
 
-- **Um único lugar** conhece a tabela "exceção → status HTTP". Adicionar um tipo novo de erro é acrescentar um `case`.
+- **Um único `case`** atende todas as exceções do projeto: cada uma informa o próprio status e as próprias mensagens. Adicionar um tipo novo de erro é criar uma classe filha de `PolicyDeskException`; o filtro não muda.
 - O `BadHttpRequestException` cobre problemas de leitura da requisição, como um corpo maior que 64 KB.
 - O `default` captura **tudo o que não foi previsto**. É a rede de segurança.
 
@@ -244,6 +256,24 @@ Esse conjunto de técnicas tem nome: **Exception Translation**. Cada camada lan�
 ---
 
 ## Os casos especiais
+
+### 401: quem é você?
+
+```json
+{
+  "status": 401,
+  "errors": ["É necessário estar autenticado para acessar este recurso."]
+}
+```
+
+Há duas origens diferentes, com mensagens diferentes:
+
+| Origem | Quando | Mensagem |
+| --- | --- | --- |
+| A autenticação, **antes** do controller | Falta o token, ou ele é inválido, vencido ou de um usuário inexistente ou inativo | "É necessário estar autenticado para acessar este recurso." |
+| O `LoginUseCase`, com uma `UnauthorizedException` | E-mail ou senha errados no login | "E-mail ou senha inválidos." |
+
+O primeiro caso nem chega ao `ExceptionFilter`: a requisição é barrada no middleware de autenticação. Por padrão, o ASP.NET responderia com um `401` sem corpo; o evento `OnChallenge` do JWT Bearer escreve o erro no formato de sempre, com `errors` e `traceId`. A mensagem não diz o motivo exato da recusa, para não ajudar quem tenta forjar um token. O cliente deve levar o usuário de volta ao login. Detalhes em [Autenticação e usuários](Autenticacao-e-Usuarios#o-401-no-formato-da-api).
 
 ### 409: alguém mexeu no dado ao mesmo tempo
 
@@ -396,10 +426,17 @@ As mensagens com lacunas são formatadas na cultura da requisição, então apar
 | `INVALID_PAGE` | A página deve ser maior ou igual a 1. | 400 |
 | `INVALID_PAGE_SIZE` | O tamanho da página deve estar entre 1 e {0}. | 400 |
 | `CONCURRENCY_CONFLICT` | O registro foi alterado por outra operação. Consulte novamente e repita a solicitação. | 409 |
+| `USER_NAME_REQUIRED` | O nome do usuário é obrigatório. | 400 |
+| `USER_NAME_TOO_LONG` | O nome do usuário deve ter no máximo {0} caracteres. | 400 |
+| `USER_PASSWORD_REQUIRED` | A senha é obrigatória. | 400 |
+| `USER_PASSWORD_TOO_SHORT` | A senha deve ter no mínimo {0} caracteres. | 400 |
+| `USER_ACTIVE_EMAIL_EXISTS` | Já existe um usuário ativo com este e-mail. | 400 |
+| `USER_INVALID_CREDENTIALS` | E-mail ou senha inválidos. | 401 |
+| `AUTHENTICATION_REQUIRED` | É necessário estar autenticado para acessar este recurso. | 401 |
 | `INVALID_REQUEST` | A requisição é inválida. Verifique o formato e os campos enviados. | 400 |
 | `UNKNOWN_ERROR` | Ocorreu um erro inesperado. Tente novamente mais tarde. | 500 |
 
-A lista completa está no próprio `.resx`. Duas mensagens nunca chegam ao cliente: `MISSING_CONNECTION_STRING` e `INVALID_BUSINESS_TIME_ZONE` aparecem no log quando a aplicação se recusa a subir por falta de configuração.
+A lista completa está no próprio `.resx`. Três mensagens nunca chegam ao cliente: `MISSING_CONNECTION_STRING`, `INVALID_BUSINESS_TIME_ZONE` e `INVALID_JWT_CONFIGURATION` aparecem no log quando a aplicação se recusa a subir por falta de configuração.
 
 ---
 
@@ -410,13 +447,15 @@ A lista completa está no próprio `.resx`. Duas mensagens nunca chegam ao clien
 3. Chame `GET /api/rota-que-nao-existe` e confira que até o 404 do framework tem `errors` e `traceId`.
 4. Repita os passos com `Accept-Language: en`.
 5. Copie um `traceId` e procure-o no Aspire Dashboard.
+6. Chame `GET /api/segurados` sem o cabeçalho `Authorization` e confira que até o `401` tem `errors` e `traceId`.
 
 ---
 
 ## Resumo
 
 - Todo erro segue o **ProblemDetails** (RFC 9457), com `errors` (sempre uma lista) e `traceId`.
-- O código lança **exceções com significado de negócio**, sem saber de HTTP; o `ExceptionFilter` e as redes de segurança traduzem tudo na borda.
+- O código lança **exceções com significado de negócio**; cada uma informa o próprio status e as mensagens, e o `ExceptionFilter` e as redes de segurança montam a resposta na borda.
+- O `401` da autenticação é escrito pelo `OnChallenge`, no mesmo formato de todos os outros erros.
 - Erros de validação são **acumulados** (padrão Notification).
 - Erros inesperados viram uma mensagem genérica; os detalhes ficam no log, encontráveis pelo `traceId`.
 - As mensagens ficam em arquivos `.resx`, em português e inglês, e o idioma é escolhido pelo `Accept-Language`.

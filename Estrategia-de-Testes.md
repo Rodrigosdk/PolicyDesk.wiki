@@ -266,10 +266,13 @@ public class PolicyDeskApplicationFactory : WebApplicationFactory<Program>, IAsy
     {
         builder.UseEnvironment("Testing");
         builder.ConfigureAppConfiguration((_, configuration) =>
+        {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:DbConnection"] = _database.GetConnectionString()
-            }));
+            });
+            configuration.AddInMemoryCollection(JwtOptionsBuilder.Settings(Jwt));
+        });
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<TimeProvider>();
@@ -280,10 +283,33 @@ public class PolicyDeskApplicationFactory : WebApplicationFactory<Program>, IAsy
 ```
 
 - O ambiente `Testing` não é `Production`, então o `Program.cs` aplica as migrations ao subir.
-- A connection string é trocada pela do contêiner.
+- A connection string é trocada pela do contêiner, e a seção `Jwt` recebe uma chave aleatória a cada execução.
 - O relógio do sistema é trocado por um relógio controlado (veja abaixo).
 
 A fábrica também fixa a cultura `pt-BR` nas threads de teste, para que as mensagens comparadas sejam sempre as mesmas, em qualquer máquina.
+
+### Testando com um usuário autenticado
+
+Todo endpoint de negócio exige token, e a API confere se o usuário do token existe e está ativo. Por isso a fábrica grava **um usuário de verdade** no banco, na primeira vez que precisa dele, e todo cliente criado por `CreateClient()` já sai com o token desse usuário:
+
+```csharp
+public Guid AuthenticatedUserId => _authenticatedUserId.Value;   // Lazy<Guid>: gravado uma vez por fábrica
+
+public string CreateAccessToken(Guid? userId = null) =>
+    new JwtAccessTokenGenerator(Options.Create(Jwt)).Generate(userId ?? AuthenticatedUserId);
+
+protected override void ConfigureClient(HttpClient client)
+{
+    base.ConfigureClient(client);
+    Authorize(client);   // Authorization: Bearer <token do usuário autenticado>
+}
+```
+
+- Um teste comum não precisa pensar em autenticação: `Post`, `Get`, `Put` e `Delete` já vão com o token.
+- Para testar o que acontece **sem** token, a classe base oferece `PostWithoutToken` e `GetWithoutToken`, que usam um cliente sem o cabeçalho.
+- Para testar um token recusado, o teste gera o token que quiser: `Factory.CreateAccessToken(Guid.NewGuid())` (usuário inexistente), um gerador com outra chave, outro emissor ou outra audiência.
+- Os testes de emissor e audiência usam a **chave certa**. Com outra chave, a assinatura já derrubaria o token, e o teste passaria mesmo com a validação de emissor desligada.
+- Um teste que troca a connection string por um banco fora do ar precisa limpar o cabeçalho `Authorization`: com token, a autenticação tentaria consultar o usuário nesse banco.
 
 ### Classes base em camadas
 
@@ -372,9 +398,10 @@ O projeto `CommonTestUtilities` reúne o que todos os projetos de teste usam:
 
 | Pasta | Conteúdo | Para quê |
 | --- | --- | --- |
-| `Entities/` | `ClaimBuilder`, `PolicyBuilder`, `PolicyholderBuilder` | Criar entidades válidas com uma linha |
+| `Entities/` | `ClaimBuilder`, `PolicyBuilder`, `PolicyholderBuilder`, `UserBuilder` | Criar entidades válidas com uma linha |
 | `Requests/` | `Request*JsonBuilder`, `CpfGenerator`, `BirthDateGenerator`, `PhoneGenerator` | Criar requisições válidas, com CPFs e telefones que passam na validação |
 | `Repositories/` | `*RepositoryBuilder`, `UnitOfWorkBuilder` | Configurar dublês de repositório de forma legível |
+| `Security/` | `AccessTokenGeneratorBuilder`, `PasswordHashingBuilder`, `JwtOptionsBuilder` | Dublês do gerador de token e do hash de senha, e opções de JWT válidas (com emissor, audiência e chave configuráveis) |
 | `Time/` | `BusinessClockBuilder` | As datas de referência |
 
 A ideia central é o **Test Data Builder**: cada builder cria um objeto **válido** com valores padrão, e o teste sobrescreve **só o que importa para ele**. Um teste sobre o valor do sinistro escreve `RequestClaimJsonBuilder.Build(amount: 100)`, e não precisa se preocupar com descrição e data. Assim, cada teste mostra só o que é relevante. Detalhes em [Design Patterns › Test Data Builder](Design-Patterns#test-data-builder).

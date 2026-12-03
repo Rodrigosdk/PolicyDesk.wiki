@@ -19,6 +19,7 @@ POST /api/apolices/1f0e2d3c-4b5a-6978-8796-a5b4c3d2e1f0/sinistros HTTP/1.1   ←
 Host: localhost:8080                                                         ← cabeçalhos
 Content-Type: application/json
 Accept-Language: pt-BR
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 
 { "descricao": "Colisão traseira", "valor": 8000, "dataOcorrencia": "2026-10-15" }   ← corpo
 ```
@@ -27,7 +28,7 @@ Accept-Language: pt-BR
 | --- | --- | --- |
 | **Método** | O verbo: o que você quer fazer | `GET` lê, `POST` cria ou executa uma ação, `PUT` substitui, `DELETE` remove |
 | **Caminho** | O **recurso**: sobre o que você quer agir | `/api/apolices/{id}/sinistros`: os sinistros de uma apólice |
-| **Cabeçalhos** | Metadados da requisição | `Content-Type` diz o formato do corpo; `Accept-Language` pede um idioma |
+| **Cabeçalhos** | Metadados da requisição | `Content-Type` diz o formato do corpo; `Accept-Language` pede um idioma; `Authorization` leva o token de acesso |
 | **Corpo** | Os dados enviados, em JSON | Os campos do sinistro |
 
 A resposta tem um **código de status** (um número de três dígitos), cabeçalhos e, às vezes, um corpo.
@@ -53,9 +54,10 @@ O primeiro dígito diz a categoria: **2xx** deu certo, **4xx** o problema está 
 | Código | Nome | Quando o PolicyDesk responde | O que o cliente deve fazer |
 | --- | --- | --- | --- |
 | `200` | OK | Uma consulta deu certo | Ler o corpo |
-| `201` | Created | Algo foi criado. O corpo traz `{ "id": ... }` e o cabeçalho `Location` traz o endereço do novo recurso | Guardar o id |
+| `201` | Created | Algo foi criado. O corpo traz `{ "id": ... }` e o cabeçalho `Location` traz o endereço do novo recurso. No cadastro de usuário, o corpo traz o nome e o token | Guardar o id (ou o token) |
 | `204` | No Content | Uma ação deu certo e não há nada para devolver | Seguir em frente |
 | `400` | Bad Request | Dados inválidos, uma regra de negócio violada ou JSON malformado | Mostrar as mensagens de `errors` ao usuário |
+| `401` | Unauthorized | Falta o token, ou ele é inválido, vencido ou de um usuário inativo; ou o login recebeu credenciais erradas | Entrar de novo e repetir com o token novo |
 | `404` | Not Found | O recurso não existe, ou a URL é inválida | Verificar o id |
 | `409` | Conflict | Outra operação alterou o mesmo dado ao mesmo tempo | Consultar de novo e decidir se repete |
 | `499` | (fora do padrão) | O cliente fechou a conexão antes da resposta | Nada; só aparece nos logs |
@@ -107,6 +109,7 @@ A documentação interativa (`/swagger`) e a especificação OpenAPI (`/openapi/
 | URLs | Minúsculas | Consistência |
 | `X-Trace-Id` | Presente em **todas** as respostas | Para encontrar a requisição nos logs |
 | `Accept-Language` | `pt-BR` (padrão) ou `en`. Ausente ou não suportado: português | Mensagens de erro no idioma do usuário |
+| `Authorization` | `Bearer <token>` em todo endpoint, menos no cadastro de usuário, no login e no `/health`. Sem ele, `401` | Só quem tem conta usa a API. Veja [Autenticação e usuários](Autenticacao-e-Usuarios) |
 
 ### Paginação
 
@@ -136,6 +139,70 @@ Para percorrer tudo, peça `pagina=1`, `pagina=2`... até `pagina == totalPagina
 ---
 
 ## Parte 3: os endpoints
+
+### Usuários e autenticação
+
+Estes são os únicos endpoints de negócio que **não** exigem token: é por eles que o cliente consegue um. Como o token funciona por dentro está em [Autenticação e usuários](Autenticacao-e-Usuarios).
+
+#### `POST /api/usuarios`
+
+Cadastra um usuário e já devolve um token, para o cliente sair logado.
+
+| Campo | Tipo | Obrigatório | Regras |
+| --- | --- | --- | --- |
+| `nome` | texto | ✔️ | Até 150 caracteres |
+| `email` | texto | ✔️ | E-mail válido, até 254 caracteres; único entre os usuários ativos |
+| `senha` | texto | ✔️ | No mínimo 8 caracteres |
+
+```json
+{
+  "nome": "Maria Souza",
+  "email": "maria@exemplo.com",
+  "senha": "Senha@123"
+}
+```
+
+**Resposta `201`**
+
+```json
+{
+  "nome": "Maria Souza",
+  "token": {
+    "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "refreshToken": ""
+  }
+}
+```
+
+| Resposta | Quando |
+| --- | --- |
+| `201` | Cadastrado. Sem cabeçalho `Location` e sem `id`: o usuário não tem endpoint de consulta |
+| `400` | Campos inválidos (todos os erros juntos), ou e-mail já usado por um usuário ativo |
+
+O e-mail de um usuário **inativo** pode ser usado de novo: o cadastro cria outro usuário, e o antigo continua inativo.
+
+#### `POST /api/autenticacao/entrar`
+
+Troca e-mail e senha por um token.
+
+```json
+{
+  "email": "maria@exemplo.com",
+  "senha": "Senha@123"
+}
+```
+
+**Resposta `200`**: o mesmo formato da resposta do cadastro, com `nome` e `token`.
+
+| Resposta | Quando |
+| --- | --- |
+| `200` | Credenciais corretas |
+| `400` | E-mail ou senha vazios |
+| `401` | Senha errada, e-mail não cadastrado ou usuário inativo, sempre com a mesma mensagem: "E-mail ou senha inválidos." |
+
+O `accessToken` vale por **60 minutos** e vai no cabeçalho `Authorization: Bearer <accessToken>` de todas as outras chamadas. O campo `refreshToken` já faz parte do contrato, mas ainda vem vazio: quando o token vencer, entre de novo.
+
+---
 
 ### Segurados
 
@@ -451,7 +518,7 @@ O corpo da negação tem um campo obrigatório, `motivo`, com até 1000 caracter
 
 #### `GET /health`
 
-Responde se a API está no ar **e** consegue falar com o banco.
+Responde se a API está no ar **e** consegue falar com o banco. Não exige token.
 
 | Resposta | Corpo | Quando |
 | --- | --- | --- |
@@ -468,12 +535,14 @@ Responde se a API está no ar **e** consegue falar com o banco.
 - **O telefone volta em E.164**, não na formatação digitada.
 - **"Hoje" é o dia em Brasília.** Um front-end que calcule a data de hoje em UTC (por exemplo, `new Date().toISOString()`) vai enviar "amanhã" entre 21h e meia-noite, e receber "data futura".
 - **Os sinistros de uma apólice não são paginados.**
+- **O token vence em 60 minutos e ainda não há refresh token.** Trate o `401` em qualquer chamada levando o usuário de volta ao login.
+- **Inativar um usuário corta o acesso na hora**, mesmo com um token ainda dentro da validade.
 
 ---
 
 ## Experimente
 
-1. Suba a API e abra o Swagger em `/swagger`. Cada endpoint desta página aparece lá, com o botão "Try it out".
+1. Suba a API e abra o Swagger em `/swagger`. Cada endpoint desta página aparece lá, com o botão "Try it out". Cadastre-se em `POST /api/usuarios`, clique em **Authorize** e cole o `accessToken` para liberar os outros endpoints.
 2. Faça um `GET /api/segurados?tamanhoPagina=101` e leia a mensagem de erro.
 3. Cadastre uma apólice e use o cabeçalho `Location` da resposta para buscá-la.
 4. Repita uma requisição inválida com `Accept-Language: en`.

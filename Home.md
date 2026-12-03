@@ -21,6 +21,7 @@ Esta wiki não é um manual de referência. Ela é uma **série de artigos**, ca
 1. [Entendendo o negócio](Visao-Geral-do-Negocio): o que é um seguro, e as regras que o sistema protege.
 2. [Primeiros passos](Primeiros-Passos): coloque o sistema para rodar e faça seu primeiro fluxo completo.
 3. [Referência da API](Referencia-da-API): como conversar com a API.
+4. [Autenticação e usuários](Autenticacao-e-Usuarios): como obter o token que a API exige.
 
 **🛠️ "Vou trabalhar no código"**
 
@@ -37,7 +38,7 @@ Esta wiki não é um manual de referência. Ela é uma **série de artigos**, ca
 2. [Modelo de domínio](Modelo-de-Dominio): entidades ricas, máquinas de estado, validação.
 3. [Design patterns](Design-Patterns): 34 padrões, cada um como um mini-artigo.
 4. [Persistência e banco de dados](Persistencia-e-Banco-de-Dados): ORM, concorrência, upsert e migrations.
-5. [Tratamento de erros](Tratamento-de-Erros) e [Observabilidade](Observabilidade).
+5. [Tratamento de erros](Tratamento-de-Erros), [Autenticação e usuários](Autenticacao-e-Usuarios) e [Observabilidade](Observabilidade).
 6. [CI/CD e deploy](CI-CD-e-Deploy): do commit à produção.
 
 **🚨 "Preciso investigar um problema"**
@@ -57,6 +58,7 @@ Esta wiki não é um manual de referência. Ela é uma **série de artigos**, ca
 | [Modelo de domínio](Modelo-de-Dominio) | As regras no código | Modelo rico, máquina de estados, `DateOnly`, o relógio de negócio, validação de CPF e telefone |
 | [Persistência e banco de dados](Persistencia-e-Banco-de-Dados) | Como os dados são guardados | EF Core, mapeamento, paginação, concorrência otimista, upsert, migrations |
 | [Referência da API](Referencia-da-API) | Todos os endpoints | HTTP, códigos de status, paginação, exemplos de cada endpoint |
+| [Autenticação e usuários](Autenticacao-e-Usuarios) | Quem pode chamar a API | Hash de senha com Argon2id, JWT, política de fallback, `401` padronizado |
 | [Tratamento de erros](Tratamento-de-Erros) | Como a API falha | ProblemDetails, exceções de negócio, localização em português e inglês |
 | [Observabilidade](Observabilidade) | Enxergar o sistema por dentro | Logs, traces, métricas, OpenTelemetry, `traceId` |
 | [Design patterns](Design-Patterns) | Os padrões usados | 34 padrões, do Repository ao Test Data Builder |
@@ -89,9 +91,10 @@ flowchart LR
 | Acesso a dados | Entity Framework Core 10 + Npgsql |
 | Estilo arquitetural | Clean Architecture com domínio rico |
 | Contrato da API | JSON em português, listagens paginadas, datas `DateOnly` |
+| Autenticação | JWT Bearer (HS256), senhas com Argon2id, token exigido em todo endpoint de negócio |
 | Formato de erro | ProblemDetails (RFC 9457), mensagens em português (padrão) e inglês |
 | Observabilidade | OpenTelemetry (logs, traces e métricas) |
-| Testes | xUnit, Shouldly, Moq, Bogus, Testcontainers (mais de 460 testes) |
+| Testes | xUnit, Shouldly, Moq, Bogus, Testcontainers (mais de 500 testes) |
 | CI/CD | GitHub Actions, CodeQL, Dependabot |
 | Hospedagem | Azure App Service F1 + Azure Database for PostgreSQL (Bicep) |
 | Licença | MIT |

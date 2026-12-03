@@ -149,15 +149,18 @@ O atributo `[LoggerMessage]` faz o compilador gerar o código do log (veja [Desi
 | 3001 | Information | Segurado cadastrado ou reativado |
 | 3002 | Information | Segurado {PolicyholderId} atualizado |
 | 3003 | Information | Segurado {PolicyholderId} inativado |
+| 4001 | Information | Usuário {UserId} cadastrado |
+| 4003 | Information | Usuário {UserId} autenticado |
+| 4004 | Warning | Tentativa de login com credenciais inválidas |
 | 9001 | Error | Erro não tratado em {Method} {Path} |
 | 9002 | Information | Requisição cancelada pelo cliente em {Method} {Path} |
 
-Os números seguem faixas: `1xxx` sinistros, `2xxx` apólices, `3xxx` segurados, `9xxx` a própria API. Um número fixo por evento permite criar alertas e painéis que não quebram se o texto mudar.
+Os números seguem faixas: `1xxx` sinistros, `2xxx` apólices, `3xxx` segurados, `4xxx` usuários, `9xxx` a própria API. O `4002` ficou vago: era a reativação de usuário, que deixou de existir. Um número fixo por evento permite criar alertas e painéis que não quebram se o texto mudar.
 
 **As regras do catálogo:**
 
 1. **O texto é um modelo fixo e não é traduzido.** As ferramentas agrupam os logs pelo modelo (`"Sinistro {ClaimId} aprovado"`), não pelo texto final. Traduzir quebraria esses agrupamentos.
-2. **Só identificadores e valores, nunca dados pessoais.** Nada de nome, CPF ou e-mail. O evento 3001 não registra nem o id, porque, no cadastro com reativação, o id da entidade nova pode não ser o do registro gravado.
+2. **Só identificadores e valores, nunca dados pessoais.** Nada de nome, CPF ou e-mail. O evento 3001 não registra nem o id, porque, no cadastro com reativação, o id da entidade nova pode não ser o do registro gravado. O evento 4004 não registra o e-mail tentado: um login errado pode trazer o e-mail de outra pessoa, ou até uma senha digitada no campo errado.
 3. **O log vem depois da gravação.** O evento é emitido depois do `CommitAsync`. Se o log diz "sinistro aprovado", o sinistro foi de fato gravado como aprovado.
 
 ### O formato muda com o ambiente

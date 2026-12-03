@@ -65,7 +65,7 @@ Arquivos envolvidos:
 | `.github/workflows/cd.yml` | Entrega contínua: empacota e publica na Azure |
 | `.github/workflows/codeql.yml` | Análise estática de segurança |
 | `.github/dependabot.yml` | Atualização automática de dependências |
-| `infra/main.bicep` | Infraestrutura como código (banco, plano F1, Web App) |
+| `infra/main.bicep` | Infraestrutura como código (banco, plano F1, Web App e as configurações dele, como a chave do JWT) |
 | `infra/bootstrap.sh` | Provisiona a Azure e configura o GitHub com um comando |
 | `global.json` | Fixa a versão do SDK do .NET |
 | `.config/dotnet-tools.json` | Fixa a versão do `dotnet-ef` |
@@ -82,8 +82,10 @@ flowchart LR
     subgraph CD["cd.yml"]
         CD_CI["CI<br/>(reutilizado)"] --> MIG["Bundle de migrations"]
         CD_CI --> IMG["Imagem Docker<br/>ghcr.io"]
+        IMG --> INFRA["Infraestrutura (Bicep)<br/>só se main.bicep ou<br/>bootstrap.sh mudaram"]
         MIG --> DEP["Deploy (environment production)<br/>login OIDC · migrations<br/>imagem no App Service · smoke test"]
         IMG --> DEP
+        INFRA --> DEP
     end
 
     CI["<b>ci.yml</b><br/>restore · vulnerabilidades<br/>build · testes · cobertura"]
@@ -129,7 +131,7 @@ Decisões:
 
 ## CD: `cd.yml`
 
-Quatro jobs: o CI, dois jobs de empacotamento em paralelo e o deploy. Se um falha, o deploy não roda.
+Seis jobs: o CI, a detecção de mudanças na infraestrutura, dois jobs de empacotamento em paralelo, a aplicação do Bicep (só quando a infraestrutura mudou) e o deploy. Se um falha, o deploy não roda; se o job de infraestrutura é pulado, o deploy roda normalmente.
 
 ### 1. CI
 
@@ -179,7 +181,19 @@ O `dotnet restore --runtime linux-x64` é necessário porque o bundle autocontid
 
 O princípio é **build once, deploy many**: o job de deploy não compila nada. Ele usa o bundle e a imagem gerados aqui, que são exatamente o que passou no CI.
 
-### 3. Deploy
+### 3. Infraestrutura (só quando ela muda)
+
+O job `changes` compara o commit novo com o anterior. Se o push alterou `infra/main.bicep` ou `infra/bootstrap.sh`, o job `infra` aplica o `main.bicep` antes do deploy:
+
+| Passo | O que faz |
+| --- | --- |
+| Conferir os secrets | Falha com uma mensagem clara se faltar `DATABASE_ADMIN_PASSWORD`, `JWT_SIGNING_KEY` ou a variável `AZURE_RESOURCE_GROUP` |
+| Login na Azure | OIDC, como no deploy |
+| Aplicar o Bicep | `az deployment group create`, passando a imagem que **já está no ar**. Assim, o código novo só sobe no job de deploy, depois das migrations |
+
+É por esse job que uma configuração nova do Web App, como a chave do JWT (`Jwt__SigningKey`), chega à produção sem passo manual.
+
+### 4. Deploy
 
 Roda no **environment `production`** do GitHub, que guarda os secrets e só aceita deploy a partir da `main`.
 
@@ -235,7 +249,7 @@ sequenceDiagram
 
 - A *federated credential* só aceita tokens do repositório **e** do environment `production`. Um workflow de outra branch, ou de um fork, não consegue o acesso.
 - **O formato do *subject* depende do repositório.** Repositórios mais novos usam o formato com os ids numéricos do dono e do repositório (`repo:Rodrigosdk@61851910/PolicyDesk@1430040504:environment:production`), que não muda se o repositório for renomeado. Os mais antigos usam só os nomes (`repo:Rodrigosdk/PolicyDesk:environment:production`). O `bootstrap.sh` pergunta ao GitHub qual formato o repositório usa (`gh api repos/<repo>/actions/oidc/customization/sub`) e cria a credencial com o *subject* exato.
-- A identidade tem só o papel **Website Contributor**, e só sobre o Web App. Não acessa o banco, outros recursos nem a assinatura.
+- A identidade tem o papel **Contributor**, e só sobre o grupo de recursos `rg-policydesk`. Precisa desse alcance porque o job de infraestrutura aplica o Bicep, que gerencia também o banco e o plano. Não acessa outros grupos de recursos nem a assinatura.
 - O job pede `id-token: write` só para si. Os outros jobs não podem emitir tokens.
 
 Os valores ficam no environment `production`:
@@ -246,7 +260,10 @@ Os valores ficam no environment `production`:
 | Secret | `AZURE_TENANT_ID` | Tenant do Entra ID |
 | Secret | `AZURE_SUBSCRIPTION_ID` | Assinatura da Azure |
 | Secret | `DATABASE_CONNECTION_STRING` | Connection string usada pelas migrations |
+| Secret | `DATABASE_ADMIN_PASSWORD` | Senha do administrador do banco, passada ao Bicep |
+| Secret | `JWT_SIGNING_KEY` | Chave de assinatura dos tokens, passada ao Bicep |
 | Variable | `AZURE_WEBAPP_NAME` | `policydesk-api-rodrigo` |
+| Variable | `AZURE_RESOURCE_GROUP` | `rg-policydesk` |
 
 > Se a extensão do GitHub Actions no editor acusar `Context access might be invalid: AZURE_WEBAPP_NAME`, é só porque a variável ainda não existe no repositório. O aviso some quando ela é cadastrada.
 
@@ -296,6 +313,7 @@ flowchart LR
 | `WEBSITES_PORT` | `8080` | A porta em que o contêiner escuta (`ASPNETCORE_HTTP_PORTS` no Dockerfile) |
 | `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `false` | O contêiner não precisa do disco compartilhado do App Service; tudo o que importa fica no banco |
 | `DOCKER_REGISTRY_SERVER_URL` | `https://ghcr.io` | De onde baixar a imagem. Sem usuário e senha, porque a imagem é pública |
+| `Jwt__SigningKey` | O parâmetro seguro `jwtSigningKey` | A chave que assina os tokens de acesso. Vem do secret `JWT_SIGNING_KEY` e nunca fica no repositório |
 | Connection string | Tipo `Custom`, nome `DbConnection` | Vira a variável `CUSTOMCONNSTR_DbConnection`, que o ASP.NET Core lê como `ConnectionStrings:DbConnection` |
 
 Bicep é a linguagem de infraestrutura como código da própria Azure. Ele é **declarativo** e **idempotente**: rodar de novo só ajusta o que mudou.
@@ -324,14 +342,14 @@ Pré-requisitos: Azure CLI e GitHub CLI autenticados (`az login` e `gh auth logi
 O script, que pode ser rodado de novo sem duplicar nada:
 
 1. Cria o grupo de recursos `rg-policydesk` em `westus2` (oeste dos EUA). Veja abaixo por que essa região.
-2. Gera uma senha aleatória para o banco e aplica o `main.bicep` (banco, plano F1 e Web App, com a connection string configurada).
-3. Cria a identidade do GitHub Actions, a *federated credential* do environment `production` e o papel `Website Contributor` no Web App.
+2. Gera uma senha aleatória para o banco e uma chave para o JWT, e aplica o `main.bicep` (banco, plano F1 e Web App, com a connection string e a chave configuradas).
+3. Cria a identidade do GitHub Actions, a *federated credential* do environment `production` e o papel `Contributor` no grupo de recursos.
 4. Configura o environment `production` no GitHub para aceitar deploy só da `main`.
-5. Cadastra os quatro secrets e a variável do environment.
+5. Cadastra os seis secrets e as duas variáveis do environment.
 
 Depois disso, um merge em `main` publica a API em https://policydesk-api-rodrigo.azurewebsites.net.
 
-Variáveis opcionais: `APP_NAME` (padrão `policydesk-api-rodrigo`), `RESOURCE_GROUP`, `LOCATION`, `GITHUB_REPO` e `DB_ADMIN_PASSWORD`. Rodar o script de novo sem `DB_ADMIN_PASSWORD` **troca a senha do banco**, e o script atualiza ao mesmo tempo o Web App e o secret.
+Variáveis opcionais: `APP_NAME` (padrão `policydesk-api-rodrigo`), `RESOURCE_GROUP`, `LOCATION`, `GITHUB_REPO` e `DB_ADMIN_PASSWORD`. Rodar o script de novo sem `DB_ADMIN_PASSWORD` **troca a senha do banco**, e o script atualiza ao mesmo tempo o Web App e o secret. O mesmo vale para `JWT_SIGNING_KEY`: sem ela, o script gera uma chave nova, e todos os tokens já emitidos deixam de valer (os usuários só precisam entrar de novo).
 
 ### Por que West US 2, e não Brazil South?
 

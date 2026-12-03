@@ -259,6 +259,28 @@ Primeiro, todas as validações, guardando os resultados em variáveis. Só depo
 
 `Deactivate()` faz a exclusão lógica (`Active = false`).
 
+### `User`: quem usa o sistema
+
+```csharp
+public static User Create(string name, string email, string password)
+{
+    Validate(name, email, password);
+
+    return new User
+    {
+        Name = name.Trim(),
+        Email = EmailValidator.Normalize(email),
+        Password = password
+    };
+}
+```
+
+O usuário é a pessoa que entra na API, e não tem relação com o segurado. As mesmas ideias aparecem em escala menor:
+
+- **Nasce válido.** `Create` exige nome (até 150 caracteres), e-mail válido e senha; o construtor é privado, então não há outro jeito de criar um usuário.
+- **A senha que chega já é o hash.** A entidade só exige que ela não esteja vazia. Quem calcula o hash é o caso de uso, pelo contrato `IPasswordHashing`, e quem confere o tamanho mínimo (8 caracteres) também é o caso de uso, porque depois do hash o tamanho original se perde. Veja [Autenticação e usuários](Autenticacao-e-Usuarios#o-hash-da-senha).
+- **Inativar é para sempre.** `Deactivate()` marca `Active = false` e grava `DeactivatedAt`. Não existe reativação: cadastrar o mesmo e-mail cria outro usuário.
+
 ---
 
 ## Um construtor escondido para o banco

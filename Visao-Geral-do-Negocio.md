@@ -218,7 +218,7 @@ Com a API rodando (veja [Primeiros Passos](Primeiros-Passos)), tente quebrar as 
 
 Um sistema de seguros real é muito maior. Para manter o foco na engenharia, o PolicyDesk **não** tem:
 
-- Login de usuários e controle de quem pode fazer o quê.
+- Perfis de acesso e controle de quem pode fazer o quê. Existe login (veja [Autenticação e usuários](Autenticacao-e-Usuarios)), mas todo usuário autenticado pode tudo, inclusive aprovar e pagar sinistros.
 - Cálculo do prêmio (o valor é informado na emissão; na vida real, ele é calculado por atuários a partir do risco).
 - Várias coberturas por apólice, franquia (a parte do prejuízo que fica com o segurado) e carência (o período inicial sem cobertura).
 - Pagamento parcial e integração com bancos.

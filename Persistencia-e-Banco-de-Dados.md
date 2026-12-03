@@ -83,7 +83,20 @@ erDiagram
         timestamptz updated_at
         xid xmin
     }
+    users {
+        uuid id PK
+        varchar_150 name
+        varchar_254 email "UK parcial: active = TRUE"
+        text password "hash Argon2id + salt"
+        timestamptz created_at
+        timestamptz updated_at
+        boolean active
+        timestamptz deactivated_at
+        xid xmin
+    }
 ```
+
+A tabela `users` não se liga às outras: hoje, nenhum segurado, apólice ou sinistro registra quem o criou.
 
 Como ler o diagrama:
 
@@ -154,9 +167,10 @@ Um **índice** é uma estrutura auxiliar que o banco mantém para encontrar linh
 | PK | `id` | Único | A identidade de cada linha |
 | `IX_policyholders_cpf` | `cpf` | Único | Um CPF, um segurado, entre ativos e inativos |
 | `IX_policyholders_email_active` | `email` | Único **parcial** (`WHERE active = TRUE`) | E-mail único só entre os ativos |
+| `IX_users_email_active` | `email` | Único **parcial** (`WHERE active = TRUE`) | E-mail de login único só entre os usuários ativos |
 | FKs | `policyholder_id`, `policy_id` | Comum | Acelerar as buscas por relacionamento |
 
-O índice **parcial** merece atenção: ele só considera as linhas que atendem ao `WHERE`. Um segurado inativo não "ocupa" o e-mail, então outro segurado ativo pode usá-lo. Isso implementa exatamente a regra S7 do negócio, e quem garante é o banco.
+O índice **parcial** merece atenção: ele só considera as linhas que atendem ao `WHERE`. Um segurado inativo não "ocupa" o e-mail, então outro segurado ativo pode usá-lo. Isso implementa exatamente a regra S7 do negócio, e quem garante é o banco. Os usuários seguem a mesma ideia: o e-mail de um usuário inativo pode ser usado em um cadastro novo, que cria outro usuário. Se dois cadastros com o mesmo e-mail chegarem juntos, o índice barra o segundo, e o `UnitOfWork` traduz o erro do banco na mesma mensagem de e-mail em uso.
 
 ---
 
@@ -434,13 +448,13 @@ O custo: é SQL específico do PostgreSQL, fora do change tracker. É uma troca 
 
 ## Soft delete e filtro global
 
-Segurados inativos não são apagados (veja [Entendendo o negócio](Visao-Geral-do-Negocio#o-segurado)), mas também não devem aparecer nas consultas. Colocar `.Where(p => p.Active)` em toda consulta seria repetitivo, e um dia alguém esqueceria. O EF Core resolve com um **filtro global**:
+Segurados e usuários inativos não são apagados (veja [Entendendo o negócio](Visao-Geral-do-Negocio#o-segurado)), mas também não devem aparecer nas consultas. Colocar `.Where(p => p.Active)` em toda consulta seria repetitivo, e um dia alguém esqueceria. O EF Core resolve com um **filtro global**:
 
 ```csharp
 builder.HasQueryFilter(ActiveFilter, policyholder => policyholder.Active);
 ```
 
-A partir disso, **toda** consulta LINQ aos segurados recebe um `WHERE active = TRUE` automático. Quando é preciso ver os inativos, o filtro é desligado pelo nome, de forma explícita:
+A partir disso, **toda** consulta LINQ aos segurados recebe um `WHERE active = TRUE` automático. O `UserMap` tem um filtro igual (`ActiveUsers`): é por causa dele que um usuário inativo não consegue entrar e que o token dele passa a ser recusado. Quando é preciso ver os inativos, o filtro é desligado pelo nome, de forma explícita:
 
 ```csharp
 .IgnoreQueryFilters([PolicyholderMap.ActiveFilter])
@@ -475,6 +489,8 @@ Uma **migration** é um arquivo de código que descreve uma mudança no banco, c
 | `AddMoneyPrecision` | 2026-11-07 | Colunas de dinheiro em `numeric(18,2)` |
 | `StoreStatusAsText` | 2026-11-08 | Status como texto; converte os números existentes (o `Down` volta aos números) |
 | `AddStatusCheckConstraints` | 2026-11-08 | Cria `CK_policies_status` e `CK_claims_status` |
+| `CreateUsers` | 2026-11-12 | Cria `users`, com o índice único parcial de e-mail entre os ativos |
+| `AddUserDeactivatedAt` | 2026-11-12 | Adiciona `deactivated_at`, a data de inativação do usuário |
 
 Algumas migrations **alteram dados**, não só a estrutura, e merecem cuidado:
 

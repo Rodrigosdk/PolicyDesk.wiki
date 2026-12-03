@@ -388,6 +388,7 @@ public async Task<IActionResult> Reopen(
 - O controller **não tem `try/catch`, não valida nada e não conhece regras**. As exceções viram respostas HTTP no `ExceptionFilter`.
 - Os atributos `ProducesResponseType` documentam as respostas possíveis no OpenAPI, e aparecem no Swagger.
 - O `CancellationToken` vem do ASP.NET e é cancelado se o cliente desistir da requisição.
+- O endpoint **já nasce protegido**: a política de fallback exige token em toda action sem `[AllowAnonymous]`. Não é preciso nenhum atributo de autorização. Veja [Autenticação e usuários](Autenticacao-e-Usuarios#a-validação-todo-endpoint-nasce-protegido).
 
 **Por que `POST /reabertura`, e não `PATCH` com `{ "status": "EmAnalise" }`?** A API modela **ações de negócio** como sub-recursos (`/analise`, `/aprovacao`, `/pagamento`). Um `PATCH` no status deixaria o cliente pedir qualquer transição, e misturaria regras diferentes em um só endpoint.
 
@@ -418,7 +419,7 @@ public async Task Deve_PermitirNovaAprovacao_Quando_SinistroNegadoForReaberto()
 }
 ```
 
-Este teste exercita **tudo junto**: roteamento, leitura do JSON, injeção de dependência, caso de uso, entidade, EF Core e PostgreSQL. Se você esqueceu o passo 7, é aqui que descobre.
+Este teste exercita **tudo junto**: autenticação, roteamento, leitura do JSON, injeção de dependência, caso de uso, entidade, EF Core e PostgreSQL. O `Post` da classe base já envia o token de um usuário de teste, então o teste não precisa cuidar disso. Se você esqueceu o passo 7, é aqui que descobre.
 
 Como exercício, escreva também o teste de ponta a ponta do saldo: cobertura de 10.000, sinistro A de 8.000 negado, sinistro B de 8.000 aceito, e a reabertura de A recebendo `400`.
 

@@ -229,7 +229,11 @@ Segurança não é uma funcionalidade isolada; é um conjunto de pequenas práti
 | Sem dados pessoais nos logs | HTTP logging restrito, catálogos de log | Vazamento de CPF, e-mail e telefone (LGPD) |
 | Sem detalhes de exceção na resposta | `ExceptionFilter` | Expor a estrutura interna para atacantes |
 | Segredos fora do código | User Secrets, variáveis de ambiente, secrets do GitHub | Senhas parando no Git |
-| Deploy sem senha guardada | Login OIDC na Azure, com permissão só sobre o Web App | Roubo de credenciais de longa duração |
+| Deploy sem senha guardada | Login OIDC na Azure, com permissão só sobre o grupo de recursos | Roubo de credenciais de longa duração |
+| Token exigido em todo endpoint | Política de fallback e `[AllowAnonymous]` explícito | Um endpoint novo nascer aberto por esquecimento |
+| Senhas com hash lento e salt | Argon2id no `Argon2PasswordHasher` | Senhas expostas em um vazamento do banco |
+| Mesma resposta para todo login errado | `LoginUseCase` | Descobrir quais e-mails têm conta (enumeração de usuários) |
+| Token validado em assinatura, emissor, audiência, validade e usuário ativo | `AuthenticationSetup` | Tokens forjados, de outro sistema, vencidos ou de usuários inativados |
 | Pacotes vulneráveis bloqueiam o CI | `dotnet list package --vulnerable` | Usar bibliotecas com falhas conhecidas |
 | Análise estática de segurança | CodeQL | Falhas no próprio código |
 | Dependências atualizadas | Dependabot | Ficar para trás em correções de segurança |

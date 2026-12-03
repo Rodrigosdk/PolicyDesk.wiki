@@ -137,9 +137,11 @@ Um **caso de uso** é uma operação que o usuário do sistema quer fazer: "apro
 
 ```
 Application/
+├── Authentication/ Login
 ├── Claims/         Register · Listing · Analysis · Approve · Deny · Payment
 ├── Policies/       Register · Listing · Cancel
 ├── Policyholders/  Register · Listing · Update · Deactivate
+├── Users/          Register
 └── Common/         Pagination · StatusMapping
 ```
 
@@ -156,6 +158,7 @@ Implementa os contratos do domínio usando o **Entity Framework Core** (EF Core)
 - `PolicyDeskDbContext` e os **mapeamentos** (`Mappings/*Map.cs`), que dizem, por exemplo, que a propriedade `CoverageAmount` vira a coluna `coverage_amount`.
 - Os **repositórios** (`Repositories/`), que implementam as interfaces do domínio.
 - O `UnitOfWork`, que grava tudo de uma vez e traduz erros do banco em erros de negócio.
+- `Security/`: o hash de senha com Argon2id e a geração do token JWT, que implementam contratos declarados no domínio.
 - As **migrations**, que versionam a estrutura do banco.
 
 Quase tudo aqui é `internal`: o resto da solução só enxerga as interfaces e um único método público, `AddInfrastructure`. Aprofunde em [Persistência e Banco de Dados](Persistencia-e-Banco-de-Dados).
@@ -166,6 +169,7 @@ A camada que fala HTTP, e o lugar onde todas as peças são montadas (a **raiz d
 
 - `Controllers/`: recebem a requisição, chamam o caso de uso e escolhem o status HTTP. São propositalmente "finos": nenhuma regra mora aqui.
 - `Filters/ExceptionFilter` e `Errors/ProblemDetailsSetup`: transformam exceções em respostas de erro padronizadas.
+- `Security/`: a validação do token JWT, a política que exige token em todo endpoint e o cadeado do Swagger. Veja [Autenticação e usuários](Autenticacao-e-Usuarios).
 - `Observability/`: logs, traces, métricas e o cabeçalho `X-Trace-Id`.
 - `Converters/StringConverter`: limpa os espaços de todo texto recebido.
 - `Program.cs`: monta o pipeline HTTP e registra as dependências.
@@ -237,7 +241,9 @@ Passo a passo, em português:
 | O cliente desistiu e fechou a conexão | `CancellationToken` | `OperationCanceledException` | `499` |
 | Um erro inesperado | `ExceptionFilter` | qualquer outra exceção | `500` (detalhes só no log) |
 
-Cada camada lança uma exceção que **descreve o problema** ("não encontrado", "regra violada"), sem saber nada de HTTP. Um único lugar, na borda, traduz isso para status HTTP. Veja [Tratamento de Erros](Tratamento-de-Erros).
+Cada camada lança uma exceção que **descreve o problema** ("não encontrado", "regra violada"). A exceção informa o status que representa, e um único lugar, na borda, monta a resposta. Veja [Tratamento de Erros](Tratamento-de-Erros).
+
+Antes de tudo isso, a requisição passa pela **autenticação**: sem um token válido de um usuário ativo, ela é recusada com `401` e nem chega ao controller. Veja [Autenticação e usuários](Autenticacao-e-Usuarios).
 
 ---
 
@@ -252,12 +258,15 @@ app.UseErrorHandling();         // 3. rede de segurança para exceções
 app.UseRequestLocalization();   // 4. define o idioma a partir do Accept-Language
 // Swagger (em Development ou com Swagger:Enabled=true)
 app.UseHttpsRedirection();
-app.UseAuthorization();
+app.UseAuthentication();        // 5. lê e confere o token do cabeçalho Authorization
+app.UseAuthorization();         // 6. aplica a política: sem usuário autenticado, 401
 app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health").AllowAnonymous();
 ```
 
 Por que o log (2) vem **antes** do tratamento de erros (3)? Porque, na volta, ele fica **por fora**. Se um erro vira uma resposta `500` dentro do passo 3, o passo 2 vê o `500` final e registra corretamente. Na ordem inversa, o log registraria a resposta antes do tratamento e mostraria um status errado.
+
+A autenticação (5) vem **antes** da autorização (6) porque a autorização precisa saber quem é o usuário para decidir se ele pode passar. E as duas vêm **depois** do tratamento de erros e do idioma, para que o `401` saia no formato padrão e na língua pedida.
 
 Outros detalhes do `Program.cs` que vale conhecer:
 
@@ -384,6 +393,7 @@ Nenhuma arquitetura real é igual à do livro. Estes são os desvios do PolicyDe
 1. **A `Api` referencia a `Infrastructure`.** É preciso para chamar `AddInfrastructure` e rodar as migrations no `Program.cs`. A regra continua valendo onde importa: nenhum controller usa tipos da infraestrutura.
 2. **Os casos de uso recebem os objetos do JSON.** `RegisterClaimUseCase` recebe um `RequestClaimJson`. É uma simplificação comum; em sistemas maiores, a camada de aplicação costuma ter seus próprios objetos de entrada, independentes do formato HTTP.
 3. **O domínio conhece as mensagens de erro.** Ele referencia o projeto `Exception` para lançar mensagens traduzidas. A alternativa seria lançar códigos de erro e traduzi-los na borda, ao custo de mais código.
+4. **As exceções conhecem o status HTTP.** Cada uma informa o próprio status (`GetStatusCode()`), então o projeto `Exception` usa o `System.Net.HttpStatusCode`. Em troca, uma exceção nova não exige mudar o `ExceptionFilter`. Veja [Tratamento de Erros](Tratamento-de-Erros#as-exceções-do-projeto).
 
 > Um desvio antigo foi corrigido: o `Communication` dependia do `Domain` para expor os enums de status. Hoje o contrato tem enums próprios em português, e a `Application` converte de um para o outro.
 

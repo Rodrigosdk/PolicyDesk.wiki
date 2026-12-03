@@ -13,6 +13,7 @@
 
 **A API**
 - [Referência da API](Referencia-da-API)
+- [Autenticação e usuários](Autenticacao-e-Usuarios)
 - [Tratamento de erros](Tratamento-de-Erros)
 - [Observabilidade](Observabilidade)
 

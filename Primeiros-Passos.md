@@ -104,9 +104,11 @@ Use esta opção para desenvolver: você pode colocar *breakpoints*, alterar o c
 # 1. Suba só o banco e as ferramentas, sem a API
 docker compose -f docker/compose.yml -f docker/compose.dev.yml up -d db dashboard pgadmin
 
-# 2. Informe a connection string (veja a explicação abaixo)
+# 2. Informe a connection string e a chave do token (veja a explicação abaixo)
 dotnet user-secrets set "ConnectionStrings:DbConnection" \
   "Host=localhost;Port=5432;Database=PolicyDesk;Username=admin;Password=policy-desk-local" \
+  --project src/Backend/PolicyDesk.Api
+dotnet user-secrets set "Jwt:SigningKey" "$(openssl rand -base64 48)" \
   --project src/Backend/PolicyDesk.Api
 
 # 3. Rode a API
@@ -116,6 +118,8 @@ dotnet run --project src/Backend/PolicyDesk.Api
 A API sobe em http://localhost:5045 (com o Swagger em `/swagger`).
 
 **O que é uma connection string?** É o "endereço completo" do banco: onde ele está (`Host`, `Port`), qual banco usar (`Database`) e com que usuário e senha entrar. A API precisa dela para se conectar.
+
+**O que é a `Jwt:SigningKey`?** A chave secreta com que a API assina os tokens de acesso. Quem a tiver consegue emitir tokens válidos, por isso ela nunca vai para o Git. O `openssl rand -base64 48` gera 48 bytes aleatórios; a API exige pelo menos 32. No Docker Compose, uma chave padrão só para uso local já vem configurada. Veja [Autenticação e usuários](Autenticacao-e-Usuarios#a-configuração).
 
 **O que são User Secrets?** Um lugar fora da pasta do projeto, no seu usuário do sistema operacional, onde o .NET guarda configurações sensíveis em desenvolvimento. Assim, a senha não vai parar no Git por acidente. Em produção, o mesmo valor vem de uma variável de ambiente.
 
@@ -138,13 +142,15 @@ As chaves usam `:` para indicar hierarquia (`ConnectionStrings:DbConnection`). E
 | --- | --- | --- |
 | `ConnectionStrings:DbConnection` | Sim | Onde está o PostgreSQL e como entrar nele |
 | `Business:TimeZone` | Sim (já vem no `appsettings.json`) | O fuso usado para decidir que dia é hoje. Padrão: `America/Sao_Paulo` |
+| `Jwt:SigningKey` | Sim | A chave que assina os tokens, com pelo menos 32 bytes. No Compose, vem de `JWT_SIGNING_KEY`, com um padrão só para uso local |
+| `Jwt:Issuer`, `Jwt:Audience`, `Jwt:ExpirationMinutes` | Sim (já vêm no `appsettings.json`) | Emissor e audiência do token (`PolicyDesk`) e a validade em minutos (`60`) |
 | `ASPNETCORE_ENVIRONMENT` | Não | `Development` liga o Swagger e os logs legíveis (em outros ambientes, o Swagger depende de `Swagger__Enabled=true`). Fora de `Production`, as migrations rodam ao subir |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Não | Para onde enviar logs, traces e métricas. Sem ela, nada é enviado |
 | `POSTGRES_PASSWORD` | Não | A senha do banco no Docker Compose. Padrão: `policy-desk-local` |
 
 ### Fail fast: a aplicação se recusa a subir mal configurada
 
-A connection string e o fuso horário são **validados no momento em que a API sobe**. Se a connection string faltar, ou se o fuso não existir (por exemplo, `America/Inexistente`), a API não sobe e mostra uma mensagem dizendo o que configurar.
+A connection string, o fuso horário e a seção `Jwt` são **validados no momento em que a API sobe**. Se a connection string faltar, se o fuso não existir (por exemplo, `America/Inexistente`) ou se a chave do token tiver menos de 32 bytes, a API não sobe e mostra uma mensagem dizendo o que configurar.
 
 Esse comportamento se chama **fail fast** (falhar rápido). A alternativa seria a API subir normalmente e quebrar só na primeira requisição que usasse o banco, talvez horas depois, com um erro confuso. É bem melhor descobrir o problema na hora do deploy, com uma mensagem clara. O artigo [Design Patterns › Options Pattern](Design-Patterns#options-pattern) mostra como isso é feito.
 
@@ -158,10 +164,35 @@ Agora vamos percorrer o ciclo inteiro do negócio (cadastrar, segurar, abrir sin
 API=http://localhost:8080/api
 ```
 
+**0. Crie seu usuário e guarde o token.** Todo endpoint de negócio exige um token de acesso, e o cadastro já devolve um:
+
+```bash
+curl -X POST $API/usuarios -H "Content-Type: application/json" -d '{
+  "nome": "Ana Analista",
+  "email": "ana@exemplo.com",
+  "senha": "Senha@123"
+}'
+```
+
+A resposta traz `"token": { "accessToken": "eyJ..." }`. Copie o valor do `accessToken` e guarde-o em uma variável, junto com o cabeçalho:
+
+```bash
+AUTH="Authorization: Bearer <ACCESS_TOKEN>"
+```
+
+Se você tiver o `jq` instalado, dá para fazer os dois passos de uma vez:
+
+```bash
+AUTH="Authorization: Bearer $(curl -s -X POST $API/autenticacao/entrar -H "Content-Type: application/json" \
+  -d '{ "email": "ana@exemplo.com", "senha": "Senha@123" }' | jq -r .token.accessToken)"
+```
+
+O token vale por 60 minutos. Depois disso, as chamadas passam a responder `401`: entre de novo em `POST $API/autenticacao/entrar` para pegar outro. Todos os comandos abaixo levam `-H "$AUTH"`.
+
 **1. Cadastre uma segurada.**
 
 ```bash
-curl -i -X POST $API/segurados -H "Content-Type: application/json" -d '{
+curl -i -X POST $API/segurados -H "$AUTH" -H "Content-Type: application/json" -d '{
   "nome": "Maria Silva",
   "cpf": "529.982.247-25",
   "dataNascimento": "1990-05-10",
@@ -172,7 +203,7 @@ curl -i -X POST $API/segurados -H "Content-Type: application/json" -d '{
 
 - `-i` mostra os cabeçalhos da resposta, além do corpo.
 - `-X POST` escolhe o método.
-- `-H` adiciona um cabeçalho: aqui, dizemos que o corpo é JSON.
+- `-H` adiciona um cabeçalho: aqui, o token de acesso e o aviso de que o corpo é JSON.
 - `-d` é o corpo da requisição.
 
 A resposta deve ser `HTTP/1.1 201 Created`, com o corpo `{ "id": "..." }` e um cabeçalho `Location` apontando para o novo recurso. Guarde o `id`.
@@ -180,7 +211,7 @@ A resposta deve ser `HTTP/1.1 201 Created`, com o corpo `{ "id": "..." }` e um c
 **2. Veja como ela foi gravada.**
 
 ```bash
-curl "$API/segurados?pagina=1&tamanhoPagina=10"
+curl -H "$AUTH" "$API/segurados?pagina=1&tamanhoPagina=10"
 ```
 
 Repare em três detalhes: o CPF voltou só com dígitos (`52998224725`), o e-mail está em minúsculas, e o telefone está no formato internacional (`+5511987654321`). O sistema **normaliza** os dados na entrada. Repare também que a lista vem dentro de um objeto com `itens`, `pagina` e `totalItens`: as listagens são **paginadas**.
@@ -188,7 +219,7 @@ Repare em três detalhes: o CPF voltou só com dígitos (`52998224725`), o e-mai
 **3. Emita uma apólice para ela.**
 
 ```bash
-curl -X POST $API/apolices -H "Content-Type: application/json" -d '{
+curl -X POST $API/apolices -H "$AUTH" -H "Content-Type: application/json" -d '{
   "seguradoId": "<ID_DA_SEGURADA>",
   "descricao": "Seguro auto",
   "valorCobertura": 50000,
@@ -201,7 +232,7 @@ curl -X POST $API/apolices -H "Content-Type: application/json" -d '{
 **4. Abra um sinistro na apólice.**
 
 ```bash
-curl -X POST $API/apolices/<ID_DA_APOLICE>/sinistros -H "Content-Type: application/json" -d '{
+curl -X POST $API/apolices/<ID_DA_APOLICE>/sinistros -H "$AUTH" -H "Content-Type: application/json" -d '{
   "descricao": "Colisão traseira",
   "valor": 8000,
   "dataOcorrencia": "2026-10-15"
@@ -213,9 +244,9 @@ A data de ocorrência precisa estar dentro da vigência e não pode ser futura.
 **5. Leve o sinistro até o pagamento.**
 
 ```bash
-curl -X POST $API/sinistros/<ID_DO_SINISTRO>/analise
-curl -X POST $API/sinistros/<ID_DO_SINISTRO>/aprovacao
-curl -X POST $API/sinistros/<ID_DO_SINISTRO>/pagamento
+curl -X POST -H "$AUTH" $API/sinistros/<ID_DO_SINISTRO>/analise
+curl -X POST -H "$AUTH" $API/sinistros/<ID_DO_SINISTRO>/aprovacao
+curl -X POST -H "$AUTH" $API/sinistros/<ID_DO_SINISTRO>/pagamento
 ```
 
 Cada comando responde `204 No Content`: deu certo, e não há nada para devolver.
@@ -223,7 +254,7 @@ Cada comando responde `204 No Content`: deu certo, e não há nada para devolver
 **6. Confira o resultado.**
 
 ```bash
-curl $API/sinistros/<ID_DO_SINISTRO>
+curl -H "$AUTH" $API/sinistros/<ID_DO_SINISTRO>
 ```
 
 O `status` deve ser `Pago`, com `dataAprovacao` e `dataPagamento` preenchidas.
@@ -234,12 +265,14 @@ Aprender como o sistema recusa coisas é tão importante quanto vê-lo funcionar
 
 | Tente | O que deve acontecer |
 | --- | --- |
+| Repetir qualquer chamada sem `-H "$AUTH"` | `401`: é necessário estar autenticado |
+| Entrar com a senha errada | `401`: "E-mail ou senha inválidos." |
 | Pagar um sinistro recém-aberto | `400`: só sinistros aprovados podem ser pagos |
 | Abrir sinistros que, somados, passem dos R$ 50.000 | `400`: o valor excede o saldo da cobertura |
 | Enviar `"dataOcorrencia": "2026-10-15T00:00:00"` | `400`: datas não aceitam horário |
 | Inativar (`DELETE /api/segurados/{id}`) a Maria com a apólice em vigor | `400`: ela tem apólice ativa |
 | Repetir qualquer erro com `-H "Accept-Language: en"` | A mesma mensagem, em inglês |
-| `curl -i $API/segurados/00000000-0000-0000-0000-000000000000` | `404`, com o corpo de erro padrão |
+| `curl -i -H "$AUTH" $API/segurados/00000000-0000-0000-0000-000000000000` | `404`, com o corpo de erro padrão |
 
 Todas as respostas de erro têm o mesmo formato, explicado em [Tratamento de Erros](Tratamento-de-Erros). Todas trazem o cabeçalho `X-Trace-Id`: copie esse valor e procure no Aspire Dashboard para ver tudo o que aconteceu naquela requisição.
 
@@ -303,6 +336,8 @@ Os dois primeiros comandos **não precisam de banco rodando**. O artigo [Persist
 | --- | --- | --- |
 | `port is already allocated` ao subir o Compose | Outro programa já usa a porta 5432 ou 8080 (talvez um PostgreSQL instalado na máquina) | Pare o outro programa ou mude a porta no `compose.yml` |
 | A API sai logo depois de subir, falando de `ConnectionStrings:DbConnection` | A connection string não foi configurada | Refaça o passo 2 da Opção 2 |
+| A API sai logo depois de subir, falando da seção `Jwt` | Falta a `Jwt:SigningKey`, ou ela tem menos de 32 bytes | Refaça o passo 2 da Opção 2 |
+| `401` em toda chamada | Falta o cabeçalho `Authorization`, ou o token venceu (60 minutos) | Entre de novo e atualize a variável `AUTH` |
 | Os testes falham com erro de Docker | O Docker não está rodando | Inicie o Docker e rode de novo |
 | `A compatible .NET SDK was not found` | Falta o .NET 10 | Instale o .NET SDK 10 |
 | `400` em toda data enviada | A data foi enviada com horário | Use só `"AAAA-MM-DD"` |
@@ -314,6 +349,7 @@ Os dois primeiros comandos **não precisam de banco rodando**. O artigo [Persist
 - O PolicyDesk é uma API REST que guarda dados em um PostgreSQL.
 - O Docker sobe tudo com um comando; o `compose.dev.yml` acrescenta o dashboard de telemetria e o pgAdmin.
 - Configurações vêm em camadas, e as obrigatórias são validadas na subida (**fail fast**).
+- Todo endpoint de negócio exige o token de acesso que o cadastro de usuário e o login devolvem.
 - O sistema normaliza o que recebe (CPF, e-mail, telefone) e recusa o que quebra as regras, sempre com o mesmo formato de erro.
 
 ## Próximos passos
