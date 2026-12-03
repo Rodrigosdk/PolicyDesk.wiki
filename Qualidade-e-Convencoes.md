@@ -58,7 +58,7 @@ O `global.json` fixa a versão do .NET SDK (`10.0.100`, aceitando versões mais 
 
 ## Gerenciamento central de pacotes
 
-Um projeto .NET usa **pacotes NuGet**, bibliotecas de terceiros. Em uma solução com 11 projetos, cada um declarando suas versões, é fácil um projeto usar o EF Core 10.0.14 e outro o 10.0.12, com comportamentos sutilmente diferentes.
+Um projeto .NET usa **pacotes NuGet**, bibliotecas de terceiros. Em uma solução com 11 projetos, cada um declarando suas versões, é fácil um projeto usar o EF Core 10.0.15 e outro o 10.0.12, com comportamentos sutilmente diferentes.
 
 O `Directory.Packages.props` centraliza todas as versões em um arquivo:
 
@@ -68,7 +68,7 @@ O `Directory.Packages.props` centraliza todas as versões em um arquivo:
 </PropertyGroup>
 
 <ItemGroup Label="Aplicação">
-    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.14" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
     <!-- ... -->
 </ItemGroup>
 ```
@@ -140,7 +140,7 @@ Nomes consistentes permitem adivinhar onde algo está e o que faz, sem abrir o a
 | Propriedades do contrato | Em português | `ValorCobertura`, `DataOcorrencia` |
 | Enum do contrato | Em português, sem valores numéricos | `StatusSinistro.EmAnalise` |
 | Mapeamento EF | `<Entidade>Map` | `ClaimMap` |
-| Teste | `Deve_<Resultado>_Quando_<Condição>` | `Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise` |
+| Teste | `Deve_<Resultado>_Quando_<Condição>` | `Deve_Aprovar_Quando_SinistroEstiverEmAnalise` |
 
 Por que as actions dos controllers **não** têm o sufixo `Async`? Porque o ASP.NET remove o sufixo do nome da action, e o `CreatedAtAction(nameof(GetById), ...)` deixaria de encontrar a rota.
 
@@ -162,7 +162,7 @@ Quanto menos coisas públicas, menos coisas alguém pode usar errado, e mais lib
 | Recurso | Versão | Exemplo no projeto | O que resolve |
 | --- | --- | --- | --- |
 | Primary constructors | C# 12 | `class ApproveClaimUseCase(IClaimsUpdateOnlyRepository repo, ...)` | Elimina o construtor que só copia parâmetros para campos |
-| Collection expressions | C# 12 | `[domainRuleException.Message]`, `IgnoreQueryFilters([ActiveFilter])` | Listas literais curtas |
+| Collection expressions | C# 12 | `return [Message];`, `IgnoreQueryFilters([UserMap.ActiveFilter])` | Listas literais curtas |
 | Raw string literals | C# 11 | O SQL do upsert entre `"""` | Texto com aspas e várias linhas, sem escapes |
 | File-scoped namespaces | C# 10 | `namespace PolicyDesk.Domain.Entities;` | Um nível de indentação a menos |
 | Pattern matching com propriedades | C# 8+ | `exception is PostgresException { SqlState: ..., ConstraintName: ... }` | Testar tipo e propriedades em uma expressão |
@@ -176,8 +176,11 @@ Quanto menos coisas públicas, menos coisas alguém pode usar errado, e mais lib
 O código já diz **o que** faz. Um comentário que repete isso (`// incrementa o contador`) só envelhece mal. Os comentários do PolicyDesk registram **decisões que não são óbvias**:
 
 ```csharp
-// Usado pelo EF Core ao carregar do banco: não reaplica as regras de criação
-private Claim() { }
+catch (DbUpdateConcurrencyException)
+{
+    // Outra operação alterou o registro depois que ele foi lido (xmin diferente)
+    throw new ConflictException(ResourcesMessageException.CONCURRENCY_CONFLICT);
+}
 ```
 
 ```csharp

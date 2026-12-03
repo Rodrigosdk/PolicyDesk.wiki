@@ -13,10 +13,10 @@
 Um teste automatizado é um código que executa outro código e confere se o resultado é o esperado. Parece trabalho dobrado, mas ele resolve três problemas reais:
 
 1. **Medo de mudar.** Sem testes, cada alteração pode quebrar algo em outro canto, e você só descobre em produção. Com uma boa suíte, você muda o código e, em segundos, sabe se quebrou algo.
-2. **Documentação que não mente.** Um teste chamado `Deve_LancarValidacao_Quando_SinistroNaoEstiverEmAnalise` descreve uma regra, e, ao contrário de um comentário, ele **falha** se a regra mudar.
+2. **Documentação que não mente.** Um teste chamado `Deve_LancarRegra_Quando_SinistroNaoEstiverEmAnalise` descreve uma regra, e, ao contrário de um comentário, ele **falha** se a regra mudar.
 3. **Design melhor.** Código difícil de testar costuma ser código mal dividido. Escrever testes força dependências claras e responsabilidades separadas.
 
-O PolicyDesk tem **mais de 460 testes**, que rodam a cada pull request no CI.
+O PolicyDesk tem **mais de 540 testes**, que rodam a cada pull request no CI.
 
 ---
 
@@ -28,10 +28,10 @@ Nem todo teste custa igual. Um teste que verifica uma regra em uma classe isolad
 flowchart TB
     subgraph P[" "]
         direction TB
-        I["<b>Integração (API)</b><br/>92 testes · HTTP real + PostgreSQL real"]
-        R["<b>Infraestrutura</b><br/>51 testes · repositórios + PostgreSQL real"]
-        A["<b>Aplicação</b><br/>108 testes · casos de uso + dublês"]
-        D["<b>Domínio</b><br/>212 testes · entidades e validadores puros"]
+        I["<b>Integração (API)</b><br/>113 testes · HTTP real + PostgreSQL real"]
+        R["<b>Infraestrutura</b><br/>77 testes · repositórios + PostgreSQL real"]
+        A["<b>Aplicação</b><br/>123 testes · casos de uso + dublês"]
+        D["<b>Domínio</b><br/>229 testes · entidades e validadores puros"]
     end
     I --- R --- A --- D
 ```
@@ -40,7 +40,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | `PolicyDesk.Domain.Tests` | Entidades, transições de estado, validadores, exceções | Nada | Milissegundos |
 | `PolicyDesk.Application.Tests` | A orquestração dos casos de uso | Nada (usa dublês) | Milissegundos |
-| `PolicyDesk.Infrastructure.Tests` | SQL, mapeamentos, filtros, upsert, paginação, check constraints, Unit of Work, configuração | Docker | Segundos |
+| `PolicyDesk.Infrastructure.Tests` | SQL, mapeamentos, filtros, upsert, paginação, check constraints, Unit of Work, configuração, hash de senha (Argon2) e geração de JWT | Docker (menos os testes de segurança) | Segundos |
 | `PolicyDesk.Api.IntegrationTests` | Rotas, status HTTP, contrato de erro, idioma, concorrência, health check | Docker | Segundos |
 
 A distribuição faz sentido: as regras de negócio, a parte mais importante e mais variada, ficam no domínio, onde os testes são mais baratos. Os testes caros cobrem só o que **não pode** ser testado de outra forma: SQL de verdade, índices, concorrência, o pipeline HTTP.
@@ -55,7 +55,7 @@ A distribuição faz sentido: as regras de negócio, a parte mais importante e m
 | **Shouldly** | Asserções que se leem como frases | `claim.Status.ShouldBe(ClaimStatus.Approved)` |
 | **Moq** | Cria **dublês**: objetos falsos que imitam uma interface | Um repositório que "devolve" um sinistro sem banco |
 | **Bogus** | Gera dados falsos realistas | Nomes, e-mails, valores |
-| **Testcontainers** | Sobe um PostgreSQL descartável em Docker durante os testes | Um banco limpo por suíte |
+| **Testcontainers** | Sobe um PostgreSQL descartável em Docker durante os testes | Um banco por classe de teste |
 | **Microsoft.AspNetCore.Mvc.Testing** | Roda a API inteira em memória | `WebApplicationFactory<Program>` |
 | **Microsoft.Extensions.Diagnostics.Testing** | Captura logs para conferir | `FakeLogger` |
 | **Microsoft.Extensions.TimeProvider.Testing** | Um relógio controlado pelo teste | `FakeTimeProvider` |
@@ -90,8 +90,8 @@ Deve_<ResultadoEsperado>_Quando_<Condição>
 ```
 
 ```
-Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise
-Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir
+Deve_Aprovar_Quando_SinistroEstiverEmAnalise
+Deve_LancarNaoEncontrado_Quando_SinistroNaoExistir
 Deve_AceitarApenasUmaDecisao_Quando_AprovarENegarAoMesmoTempo
 Deve_RetornarHealthy_Quando_BancoEstiverDisponivel
 ```
@@ -119,17 +119,15 @@ Permitem rodar um grupo: `dotnet test --filter "Integration=Claims - Concorrênc
 Todo teste tem três blocos, separados por uma linha em branco:
 
 ```csharp
-public async Task Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise()
+public async Task Deve_Aprovar_Quando_SinistroEstiverEmAnalise()
 {
-    var claim = ClaimBuilder.Build();                          // Arrange: prepare o cenário
-    claim.StartAnalysis();
-    var (useCase, unitOfWork) = CreateUseCase(claim);
+    var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.InAnalysis);   // Arrange: prepare o cenário
+    var useCase = CreateUseCase(claim);
 
-    await useCase.ExecuteAsync(claim.Id);                      // Act: execute a ação
+    await useCase.ExecuteAsync(claim.Id);                               // Act: execute a ação
 
-    claim.Status.ShouldBe(ClaimStatus.Approved);               // Assert: confira o resultado
+    claim.Status.ShouldBe(ClaimStatus.Approved);                        // Assert: confira o resultado
     claim.ApprovedAt.ShouldNotBeNull();
-    unitOfWork.Verify(work => work.CommitAsync(), Times.Once);
 }
 ```
 
@@ -182,22 +180,38 @@ Essa é a camada que dá mais segurança por segundo de execução. Se uma regra
 
 Os casos de uso dependem de repositórios, que dependem de banco. Para testá-los sem banco, os repositórios são substituídos por **dublês** (*test doubles*), objetos falsos que imitam a interface.
 
-O foco é a **orquestração**: o caso de uso buscou a entidade certa? Chamou o método certo? Confirmou a gravação? E, tão importante quanto: **não** confirmou quando deu erro?
+O foco é a **orquestração**: o caso de uso buscou a entidade certa? Chamou o método certo? Lançou o erro certo quando algo estava errado, sem alterar a entidade?
 
 ```csharp
-[Fact(DisplayName = nameof(Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir))]
+[Fact(DisplayName = nameof(Deve_LancarRegra_Quando_SinistroNaoEstiverEmAnalise))]
 [Trait("Application", "Claims - Approve")]
-public async Task Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir()
+public async Task Deve_LancarRegra_Quando_SinistroNaoEstiverEmAnalise()
 {
-    var (useCase, unitOfWork) = CreateUseCase();
+    var claim = ClaimBuilder.Build();
+    var useCase = CreateUseCase(claim);
 
-    await Should.ThrowAsync<NotFoundException>(() => useCase.ExecuteAsync(Guid.NewGuid()));
+    await useCase.ExecuteAsync(claim.Id).ShouldThrowAsync<DomainRuleException>();
 
-    unitOfWork.Verify(work => work.CommitAsync(), Times.Never);
+    claim.Status.ShouldBe(ClaimStatus.Pending);
+}
+
+private static ApproveClaimUseCase CreateUseCase(Claim? claim = null)
+{
+    var claimsUpdateOnlyRepositoryBuilder = new ClaimsUpdateOnlyRepositoryBuilder();
+
+    if (claim is not null)
+        claimsUpdateOnlyRepositoryBuilder.GetByIdForUpdate(claim);
+
+    return new ApproveClaimUseCase(
+        claimsUpdateOnlyRepositoryBuilder.Build(),
+        UnitOfWorkBuilder.Build(),
+        LoggerBuilder.Build<ApproveClaimUseCase>());
 }
 ```
 
-A última linha usa o Moq para conferir que `CommitAsync` **nunca** foi chamado. Esse tipo de verificação pega um defeito sutil: um caso de uso que grava dados mesmo quando deveria ter abortado.
+Os dublês vêm dos builders do `CommonTestUtilities`: o teste diz só o que importa ("o repositório devolve este sinistro") e o resto já vem configurado. O `UnitOfWorkBuilder.Build()` devolve um `IUnitOfWork` que aceita o `CommitAsync` sem fazer nada.
+
+> 💡 **Uma evolução possível.** Hoje os testes não conferem se o `CommitAsync` foi ou não chamado, porque o builder devolve só o objeto, e não o `Mock`. Expor o mock permitiria verificar `unitOfWork.Verify(work => work.CommitAsync(It.IsAny<CancellationToken>()), Times.Never)` nos caminhos de erro, o que pega um defeito sutil: um caso de uso que grava dados mesmo quando deveria ter abortado. Repare no `It.IsAny<CancellationToken>()`: como o parâmetro é opcional, escrever só `CommitAsync()` dentro da expressão do Moq não compila.
 
 ### Como os testes enxergam classes `internal`
 
@@ -246,10 +260,10 @@ public sealed class PostgreSqlInfrastructureFixture : IAsyncLifetime
 
 Como funciona:
 
-- Uma **fixture** é um recurso compartilhado entre vários testes. Subir um contêiner leva alguns segundos, então ele sobe **uma vez** por suíte, e não uma vez por teste.
+- Uma **fixture** é um recurso compartilhado entre vários testes. Subir um contêiner leva alguns segundos, então ele sobe **uma vez por classe de teste** (`IClassFixture`), e não uma vez por teste.
 - `IAsyncLifetime` dá ao xUnit os ganchos de início (`InitializeAsync`) e fim (`DisposeAsync`).
 - **As migrations reais são aplicadas.** Os testes validam o esquema que vai para produção, e não um esquema gerado de outra forma.
-- **Cada teste começa limpo.** O `TRUNCATE ... CASCADE` apaga os dados; o `CASCADE` alcança a tabela `claims` pela chave estrangeira.
+- **Os testes de segurado, apólice e sinistro começam limpos.** O `CreateCleanDbContextAsync` roda um `TRUNCATE ... CASCADE`; o `CASCADE` alcança a tabela `claims` pela chave estrangeira. A tabela `users` não entra no `TRUNCATE`: os testes de usuário usam o `CreateDbContext()` e não dependem de banco vazio, porque cada um gera e-mails únicos.
 
 O que só é testado aqui: o upsert com `ON CONFLICT`, o índice parcial de e-mail, o filtro de soft delete, a concorrência com `xmin`, as check constraints, a paginação, a tradução de exceções do `UnitOfWork` e a validação da configuração na subida.
 
@@ -371,7 +385,7 @@ O `ClaimConcurrencyTests` usa essa técnica para forçar um conflito, e o `Error
 
 Testes que dependem de `DateTime.Now` são um pesadelo: passam de dia e falham à noite, ou passam hoje e falham no ano que vem. O PolicyDesk evita isso com duas técnicas.
 
-**1. Datas fixas.** Os testes nunca usam `DateTime.UtcNow.Date`. Eles usam datas de referência, definidas em um só lugar:
+**1. Datas fixas.** Os testes nunca usam `DateTime.UtcNow.Date` como data de negócio. Eles usam datas de referência, definidas em um só lugar. O `DateTime.UtcNow` só aparece nos testes de entidade, para conferir com `ShouldBeInRange` que um carimbo como `CreatedAt` ou `ApprovedAt` foi gravado no instante da operação:
 
 ```csharp
 public static class BusinessClockBuilder
@@ -399,8 +413,10 @@ O projeto `CommonTestUtilities` reúne o que todos os projetos de teste usam:
 | Pasta | Conteúdo | Para quê |
 | --- | --- | --- |
 | `Entities/` | `ClaimBuilder`, `PolicyBuilder`, `PolicyholderBuilder`, `UserBuilder` | Criar entidades válidas com uma linha |
-| `Requests/` | `Request*JsonBuilder`, `CpfGenerator`, `BirthDateGenerator`, `PhoneGenerator` | Criar requisições válidas, com CPFs e telefones que passam na validação |
-| `Repositories/` | `*RepositoryBuilder`, `UnitOfWorkBuilder` | Configurar dublês de repositório de forma legível |
+| `Requests/` | `Request*JsonBuilder` | Criar requisições válidas |
+| `Generators/` | `CpfGenerator`, `BirthDateGenerator`, `PhoneGenerator`, `PasswordGenerator` | Gerar CPFs, datas, telefones e senhas que passam na validação |
+| `Repositories/` | `*ReadOnlyRepositoryBuilder`, `*WriteOnlyRepositoryBuilder`, `*UpdateOnlyRepositoryBuilder` (por agregado) e `UnitOfWorkBuilder` | Configurar dublês de repositório de forma legível |
+| `Loggers/` | `LoggerBuilder` | Um logger para os casos de uso (`LoggerBuilder.Build<T>()`) |
 | `Security/` | `AccessTokenGeneratorBuilder`, `PasswordHashingBuilder`, `JwtOptionsBuilder` | Dublês do gerador de token e do hash de senha, e opções de JWT válidas (com emissor, audiência e chave configuráveis) |
 | `Time/` | `BusinessClockBuilder` | As datas de referência |
 
@@ -474,9 +490,9 @@ Use a cobertura para encontrar regras sem teste, e não como meta a ser batida.
 - [ ] O nome segue `Deve_..._Quando_...`?
 - [ ] Tem `DisplayName` e `Trait`?
 - [ ] Usa os builders, sobrescrevendo só o que importa?
-- [ ] Nos casos de uso, confere que o `CommitAsync` **não** é chamado nos caminhos de erro?
+- [ ] Nos caminhos de erro, confere a exceção **e** que a entidade não foi alterada?
 - [ ] Testa o caminho feliz **e** cada caminho de erro relevante?
-- [ ] Usa datas fixas e o `FakeTimeProvider`, em vez de `DateTime.UtcNow`?
+- [ ] Usa datas fixas e o `FakeTimeProvider` para as datas de negócio, em vez de `DateTime.UtcNow`?
 - [ ] Se depende de comportamento do banco, está em `Infrastructure.Tests` ou `Api.IntegrationTests`?
 
 ---
@@ -485,7 +501,7 @@ Use a cobertura para encontrar regras sem teste, e não como meta a ser batida.
 
 - Testes dão **confiança para mudar**, documentam regras e melhoram o design.
 - A **pirâmide**: muitos testes de domínio (baratos), poucos testes de integração (caros).
-- Casos de uso são testados com **dublês**, com foco na orquestração e no "não gravou quando deu erro".
+- Casos de uso são testados com **dublês**, com foco na orquestração e no "não alterou nada quando deu erro".
 - O **Testcontainers** dá um PostgreSQL de verdade para o que só um banco real prova.
 - O **relógio é controlado** pelo teste; nenhuma data depende do dia em que o teste roda.
 - **Builders** deixam cada teste mostrar só o que importa.

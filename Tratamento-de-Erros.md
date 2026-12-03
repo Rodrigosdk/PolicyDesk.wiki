@@ -177,12 +177,15 @@ flowchart TD
     B -->|JSON malformado ou tipo errado| E[InvalidModelStateResponseFactory]
     B -->|Em um middleware, fora dos controllers| D[UseExceptionHandler]
     B -->|Resposta sem corpo: 404 de rota, 405...| F[UseStatusCodePages]
+    B -->|Sem token válido| J[OnChallenge do JWT Bearer]
 
     C --> G[ProblemDetailsFactory]
-    D --> G
     E --> G
-    F --> G
+    D --> K[IProblemDetailsService]
+    F --> K
+    J --> K
     G --> H[CustomizeProblemDetails<br/>+ instance, traceId, errors]
+    K --> H
     H --> I[application/problem+json]
 ```
 
@@ -273,7 +276,7 @@ Há duas origens diferentes, com mensagens diferentes:
 | A autenticação, **antes** do controller | Falta o token, ou ele é inválido, vencido ou de um usuário inexistente ou inativo | "É necessário estar autenticado para acessar este recurso." |
 | O `LoginUseCase`, com uma `UnauthorizedException` | E-mail ou senha errados no login | "E-mail ou senha inválidos." |
 
-O primeiro caso nem chega ao `ExceptionFilter`: a requisição é barrada no middleware de autenticação. Por padrão, o ASP.NET responderia com um `401` sem corpo; o evento `OnChallenge` do JWT Bearer escreve o erro no formato de sempre, com `errors` e `traceId`. A mensagem não diz o motivo exato da recusa, para não ajudar quem tenta forjar um token. O cliente deve levar o usuário de volta ao login. Detalhes em [Autenticação e usuários](Autenticacao-e-Usuarios#o-401-no-formato-da-api).
+O primeiro caso nem chega ao `ExceptionFilter`: o middleware de autenticação só identifica o usuário, e quem barra a requisição é o de autorização, pela política de fallback, disparando o *challenge* do JWT Bearer. Sem o evento `OnChallenge`, o `UseStatusCodePages` ainda daria corpo ao `401`, mas genérico (`errors: ["Unauthorized"]`, em inglês); o `OnChallenge` escreve a mensagem traduzida, no formato de sempre, e o cabeçalho `WWW-Authenticate: Bearer`. A mensagem não diz o motivo exato da recusa, para não ajudar quem tenta forjar um token. O cliente deve levar o usuário de volta ao login. Detalhes em [Autenticação e usuários](Autenticacao-e-Usuarios#o-401-no-formato-da-api).
 
 ### 409: alguém mexeu no dado ao mesmo tempo
 
@@ -436,7 +439,7 @@ As mensagens com lacunas são formatadas na cultura da requisição, então apar
 | `INVALID_REQUEST` | A requisição é inválida. Verifique o formato e os campos enviados. | 400 |
 | `UNKNOWN_ERROR` | Ocorreu um erro inesperado. Tente novamente mais tarde. | 500 |
 
-A lista completa está no próprio `.resx`. Três mensagens nunca chegam ao cliente: `MISSING_CONNECTION_STRING`, `INVALID_BUSINESS_TIME_ZONE` e `INVALID_JWT_CONFIGURATION` aparecem no log quando a aplicação se recusa a subir por falta de configuração.
+A lista completa está no próprio `.resx`. Três mensagens nunca chegam ao cliente: `MISSING_CONNECTION_STRING`, `INVALID_BUSINESS_TIME_ZONE` e `INVALID_JWT_CONFIGURATION` aparecem no log quando a aplicação se recusa a subir por falta de configuração. E `INVALID_POLICY_STATUS` só aparece quando o caso de uso de listagem é chamado direto, como nos testes: pela API, um `status` inexistente é recusado antes, quando o ASP.NET lê a URL, com a mensagem do próprio framework.
 
 ---
 

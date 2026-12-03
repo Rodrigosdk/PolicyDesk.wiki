@@ -6,7 +6,7 @@
 >
 > **O que você vai aprender:** os três sinais da observabilidade, o que é OpenTelemetry, como o PolicyDesk registra logs sem vazar dados pessoais, como seguir uma requisição de ponta a ponta pelo `traceId` e como usar o Aspire Dashboard.
 
-Código: `src/Backend/PolicyDesk.Api/Observability/` e as pastas `Logging/` de cada projeto.
+Código: `src/Backend/PolicyDesk.Api/Observability/` e as pastas `Logging/` da Api e da Application.
 
 ---
 
@@ -128,7 +128,7 @@ Método, caminho, status e duração. **O corpo, os parâmetros de consulta e os
 
 ### Logs de negócio: um catálogo de eventos
 
-Além das requisições, os casos de uso registram **eventos de negócio**. Eles não são escritos com `logger.LogInformation("...")` espalhado pelo código; ficam em **catálogos**, um por projeto, com cada evento declarado como um método:
+Além das requisições, os casos de uso registram **eventos de negócio**. Eles não são escritos com `logger.LogInformation("...")` espalhado pelo código; ficam em **catálogos** (`ApiLogs` na Api e `ApplicationLogs` na Application), com cada evento declarado como um método:
 
 ```csharp
 [LoggerMessage(EventId = 1003, Level = LogLevel.Information, Message = "Sinistro {ClaimId} aprovado")]
@@ -161,7 +161,7 @@ Os números seguem faixas: `1xxx` sinistros, `2xxx` apólices, `3xxx` segurados,
 
 1. **O texto é um modelo fixo e não é traduzido.** As ferramentas agrupam os logs pelo modelo (`"Sinistro {ClaimId} aprovado"`), não pelo texto final. Traduzir quebraria esses agrupamentos.
 2. **Só identificadores e valores, nunca dados pessoais.** Nada de nome, CPF ou e-mail. O evento 3001 não registra nem o id, porque, no cadastro com reativação, o id da entidade nova pode não ser o do registro gravado. O evento 4004 não registra o e-mail tentado: um login errado pode trazer o e-mail de outra pessoa, ou até uma senha digitada no campo errado.
-3. **O log vem depois da gravação.** O evento é emitido depois do `CommitAsync`. Se o log diz "sinistro aprovado", o sinistro foi de fato gravado como aprovado.
+3. **O log vem depois da gravação.** Nos casos de uso que gravam, o evento é emitido depois do `CommitAsync`. Se o log diz "sinistro aprovado", o sinistro foi de fato gravado como aprovado.
 
 ### O formato muda com o ambiente
 

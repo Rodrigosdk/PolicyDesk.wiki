@@ -19,7 +19,7 @@ Os termos de negócio e técnicos usados no PolicyDesk e nesta wiki, cada um com
 | **Indenização** | — | Valor pago ao segurado em razão de um sinistro aprovado |
 | **Negação** | `Deny` | Recusa do sinistro, com motivo |
 | **Cancelamento** | `Cancel` | Encerramento antecipado da apólice |
-| **Inativação** | `Deactivate` | Exclusão lógica do segurado |
+| **Inativação** | `Deactivate` | Exclusão lógica do segurado ou do usuário |
 | **Fuso de negócio** | `BusinessClock`, `Business:TimeZone` | Fuso usado para decidir que dia é hoje (`America/Sao_Paulo`) |
 | **CPF** | `Cpf` | Cadastro de Pessoas Físicas: identificador de 11 dígitos, sendo os 2 últimos verificadores |
 

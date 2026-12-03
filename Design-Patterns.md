@@ -214,15 +214,15 @@ Por quê? O `ClaimsController` tem sete actions. Com injeção pelo construtor, 
 | Tempo de vida | Uma instância por... | No PolicyDesk |
 | --- | --- | --- |
 | `Transient` | pedido ao contêiner | — |
-| `Scoped` | requisição HTTP | Casos de uso, repositórios, `UnitOfWork`, `DbContext` |
-| `Singleton` | aplicação inteira | `BusinessClock`, `TimeProvider`, a infraestrutura do framework |
+| `Scoped` | requisição HTTP | Casos de uso, repositórios, `UnitOfWork`, `DbContext`, o hash de senha (`IPasswordHashing`) |
+| `Singleton` | aplicação inteira | `BusinessClock`, `TimeProvider`, o gerador de token (`IAccessTokenGenerator`), a infraestrutura do framework |
 
 A regra de ouro: **um serviço nunca deve depender de outro com tempo de vida mais curto**. Um Singleton que recebe um `DbContext` (Scoped) o "captura" para sempre, e passa a compartilhá-lo entre requisições e threads diferentes. Esse defeito se chama *captive dependency*, e o ASP.NET o detecta em Development. O artigo [Arquitetura](Arquitetura#por-que-scoped-e-por-que-não-singleton-ou-transient) mostra, passo a passo, o que quebra com cada tempo de vida no `DbContext`, e por que os repositórios não são Transient.
 
 **Custos e alternativas.**
 
 - O grafo de dependências fica **implícito**: para saber qual classe roda de verdade, é preciso olhar o registro no contêiner.
-- O *Service Locator* (chamar `serviceProvider.GetService<T>()` dentro da classe) é a alternativa considerada **antipadrão**, porque esconde as dependências: olhando o construtor, você não sabe do que a classe precisa. O único uso dele no projeto está na borda, em `DatabaseMigration`, executado uma vez na inicialização.
+- O *Service Locator* (chamar `serviceProvider.GetService<T>()` dentro da classe) é a alternativa considerada **antipadrão**, porque esconde as dependências: olhando o construtor, você não sabe do que a classe precisa. No projeto, ele só aparece na borda, onde o framework não oferece injeção pelo construtor: no `DatabaseMigration`, executado uma vez na inicialização; nos eventos do JWT Bearer (`OnTokenValidated` busca o `IUsersReadOnlyRepository`, `OnChallenge` busca o `IProblemDetailsService`); e na fábrica de resposta de `ModelState` inválido, que busca a `ProblemDetailsFactory`.
 
 **Para praticar.** Registre o `IUnitOfWork` como `Singleton` e rode os testes de integração. Observe os erros e explique por que eles acontecem.
 
@@ -383,7 +383,7 @@ Decisões de design:
 
 **O problema.** Se uma entidade pode ser criada inválida, **todo código que a usa** precisa se defender: "e se a descrição estiver vazia?", "e se o valor for negativo?". A validação se espalha pelo sistema e, inevitavelmente, algum lugar esquece.
 
-**A solução.** O método de fábrica `Create` (e cada método que muda estado) confere tudo antes de fazer qualquer coisa. Se algo estiver errado, lança uma exceção, e o objeto nunca chega a existir. O construtor é privado, então não há como criar a entidade por fora do `Create`.
+**A solução.** O método de fábrica `Create` (e cada método que muda estado) confere tudo antes de fazer qualquer coisa. Se algo estiver errado, lança uma exceção, e o objeto nunca chega a existir. O construtor é privado, então o código da aplicação não tem como criar a entidade por fora do `Create`. (Só reflexão contorna isso, como faz o `ClaimBuilder.Build` dos testes; veja [Object Mother](#object-mother).)
 
 **No PolicyDesk.**
 
@@ -503,7 +503,7 @@ Para uma máquina pequena, com transições simples, o enum com guardas é a esc
 
 **O problema.** A validação de CPF é necessária no cadastro de segurado, na entidade e, talvez amanhã, em outro lugar. Copiada, ela diverge: uma cópia aceita CPF com máscara, a outra não.
 
-**A solução.** Uma classe por conceito, com três métodos que cobrem os usos possíveis.
+**A solução.** Uma classe por conceito, com métodos que cobrem os usos possíveis: normalizar, responder se é válido, e normalizar lançando exceção se não for.
 
 **No PolicyDesk.**
 
@@ -516,7 +516,7 @@ public static class CpfValidator
 }
 ```
 
-Cada consumidor escolhe o modo de falha de que precisa: a aplicação usa `IsValid` para **juntar** todos os erros; a entidade usa as mesmas checagens e lança exceção para **garantir** a regra. O mesmo formato vale para `EmailValidator`, `PhoneValidator` e, com adaptações, para `MoneyLimits` e `FieldLimits`. Os detalhes de cada um estão em [Modelo de Domínio › Validadores de valor](Modelo-de-Dominio#validadores-de-valor).
+Cada consumidor escolhe o modo de falha de que precisa: a aplicação usa `IsValid` para **juntar** todos os erros; a entidade usa as mesmas checagens e lança exceção para **garantir** a regra. O `EmailValidator` segue o mesmo formato; o `CpfValidator` tem também um `Format` (para exibir com máscara); o `PhoneValidator` tem só `IsValid` e `NormalizeOrThrow`, porque normalizar já exige interpretar o número. `MoneyLimits` e `FieldLimits` são limites, com `IsValid` e `Exceeds`. Os detalhes de cada um estão em [Modelo de Domínio › Validadores de valor](Modelo-de-Dominio#validadores-de-valor).
 
 **Custos e alternativas: Value Objects.** A evolução natural seria transformar o CPF em um **Value Object**, um tipo próprio que só existe se for válido:
 
@@ -578,7 +578,7 @@ Por que funciona:
 
 **Custos e alternativas.** Sem navegação, algumas consultas precisam de mais de uma ida ao banco, ou de consultas específicas para leitura. Muitos projetos aceitam navegações só para leitura, mantendo as alterações restritas a um agregado.
 
-**Para praticar.** Desenhe os três agregados do PolicyDesk e marque quais casos de uso alteram mais de um. Para cada um, explique por que a exceção à regra é necessária.
+**Para praticar.** Desenhe os quatro agregados do PolicyDesk (segurado, apólice, sinistro e usuário) e marque quais casos de uso alteram mais de um. Para cada um, explique por que a exceção à regra é necessária.
 
 ---
 
@@ -644,7 +644,7 @@ public async Task<ResponseCreatedJson> ExecuteAsync(Guid policyId, RequestClaimJ
 }
 ```
 
-Repare que nenhuma regra de negócio está escrita aqui: "a apólice cobre a data?" é pergunta para a apólice (`IsInForce`), "há saldo?" também (`RegisterClaim`), e "os dados do sinistro são válidos?" é garantido pelo construtor de `Claim`.
+Repare que nenhuma regra de negócio está escrita aqui: "a apólice cobre a data?" é pergunta para a apólice (`IsInForce`), "há saldo?" também (`RegisterClaim`), e "os dados do sinistro são válidos?" é garantido pelo método de fábrica `Claim.Create`.
 
 **Relação com o padrão Command.** Cada caso de uso tem praticamente um único método (`ExecuteAsync`). É uma forma do padrão **Command** (GoF), em que uma operação vira um objeto.
 
@@ -724,7 +724,7 @@ Se amanhã alguém criar um caso de uso novo e esquecer de validar, o domínio c
 
 **Custos e alternativas.** A biblioteca **FluentValidation** é a forma mais comum de implementar esse padrão em .NET (`RuleFor(x => x.Nome).NotEmpty().MaximumLength(150)`). O PolicyDesk usa validação manual, sem dependência externa e com as mesmas constantes do domínio.
 
-**Para praticar.** Envie `POST /api/segurados` com todos os campos vazios e conte os erros. Depois envie um CPF inválido junto com um e-mail já usado: o erro de e-mail duplicado aparece? Por quê? (Dica: a verificação de duplicidade consulta o banco, e só roda depois que o formato é válido.)
+**Para praticar.** Com um token de acesso no cabeçalho `Authorization` (veja [Primeiros Passos](Primeiros-Passos)), envie `POST /api/segurados` com todos os campos vazios e conte os erros. Depois envie um CPF inválido junto com um e-mail já usado: o erro de e-mail duplicado aparece? Por quê? (Dica: a verificação de duplicidade consulta o banco, e só roda depois que o formato é válido.)
 
 ---
 
@@ -767,11 +767,11 @@ Os status têm enums próprios no contrato (`StatusSinistro`, `StatusApolice`), 
 
 Por que não expor a entidade diretamente:
 
-1. **Segurança:** a entidade tem dados internos (como a versão de concorrência) que não devem vazar, e aceitá-la como entrada permitiria *mass assignment*: o cliente enviar `"status": "Pago"` e o campo ser aceito.
+1. **Segurança:** a entidade tem dados internos que não devem vazar (como o hash da senha em `User.Password`), e aceitá-la como entrada permitiria *mass assignment*: o cliente enviar `"status": "Pago"` e o campo ser aceito.
 2. **Estabilidade do contrato:** renomear uma propriedade da entidade não quebra os clientes.
 3. **Formas diferentes:** a criação, a atualização e a resposta têm campos diferentes (`RequestUpdatePolicyholderJson` não tem CPF, porque o CPF não muda).
 
-**Contratos padronizados.** Todos os requests e responses usam nomes em português (`Nome`, `Telefone`, `ValorCobertura`, `CriadoEm`), enquanto o domínio fica em inglês. O DTO é a fronteira onde a tradução acontece. As listagens paginadas usam um envelope genérico, `ResponsePagedJson<T>`.
+**Contratos padronizados.** Os requests e responses usam nomes em português (`Nome`, `Telefone`, `ValorCobertura`, `CriadoEm`), com uma exceção, os tokens (`AccessToken`, `RefreshToken`), que seguem o nome usado no mercado, enquanto o domínio fica em inglês. O DTO é a fronteira onde a tradução acontece. As listagens paginadas usam um envelope genérico, `ResponsePagedJson<T>`.
 
 **Custos e alternativas.** O mapeamento manual é verboso, mas é **verificado pelo compilador**, fácil de depurar e sem "mágica". Uma propriedade renomeada quebra a compilação, não a produção. O **AutoMapper** mapeia por convenção de nomes, o que economiza código mas esconde erros até a execução (e não funcionaria aqui, com nomes em idiomas diferentes). Bibliotecas que geram o código de mapeamento na compilação, como o **Mapperly**, são um meio-termo.
 
@@ -922,9 +922,14 @@ internal class UnitOfWork(PolicyDeskDbContext dbContext) : IUnitOfWork
             throw new ConflictException(ResourcesMessageException.CONCURRENCY_CONFLICT);
         }
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException
-                   { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: ActiveEmailIndex })
+                   { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: PolicyholderActiveEmailIndex })
         {
             throw new ErrorOnValidationException(ResourcesMessageException.POLICYHOLDER_ACTIVE_EMAIL_EXISTS);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+                   { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: UserActiveEmailIndex })
+        {
+            throw new ErrorOnValidationException(ResourcesMessageException.USER_ACTIVE_EMAIL_EXISTS);
         }
     }
 }
@@ -951,12 +956,7 @@ sequenceDiagram
     UoW->>DB: COMMIT
 ```
 
-Os testes de aplicação conferem explicitamente que o `CommitAsync` **não** é chamado quando há erro:
-
-```csharp
-await Should.ThrowAsync<NotFoundException>(() => useCase.ExecuteAsync(Guid.NewGuid()));
-unitOfWork.Verify(work => work.CommitAsync(), Times.Never);
-```
+Os testes de aplicação conferem, nos caminhos de erro, a exceção e que a entidade não mudou. Eles ainda não verificam se o `CommitAsync` foi chamado, porque o `UnitOfWorkBuilder` devolve só o objeto, e não o `Mock`. Expor o mock permitiria `unitOfWork.Verify(work => work.CommitAsync(It.IsAny<CancellationToken>()), Times.Never)`, que pega um caso de uso que grava mesmo quando deveria ter abortado. Veja [Estratégia de Testes](Estrategia-de-Testes#camada-2-testes-de-aplicação).
 
 **Custos e alternativas.** Operações que precisam de várias transações, ou que envolvem outros sistemas (uma fila, outro serviço), não cabem em um único `SaveChanges`. Para isso existem padrões como o *Outbox* e as *Sagas*.
 
@@ -1062,6 +1062,8 @@ public const string ActiveFilter = "ActivePolicyholders";
 
 builder.HasQueryFilter(ActiveFilter, policyholder => policyholder.Active);
 ```
+
+Os usuários seguem o mesmo padrão: o `UserMap` declara o filtro `ActiveUsers` e o índice parcial `IX_users_email_active`.
 
 Toda consulta aos segurados ganha um `WHERE active = TRUE` implícito. Quando é preciso ver os inativos, o filtro é desligado **pelo nome**:
 
@@ -1185,7 +1187,7 @@ O filtro `when`, com *pattern matching*, só captura a exceção **exata**:
 
 ```csharp
 catch (DbUpdateException exception) when (exception.InnerException is PostgresException
-           { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: ActiveEmailIndex })
+           { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: PolicyholderActiveEmailIndex })
 ```
 
 Qualquer outra violação continua sendo um erro inesperado (500), em vez de ser disfarçada de erro do usuário.
@@ -1220,14 +1222,18 @@ app.UseHttpLogging();
 app.UseErrorHandling();
 app.UseRequestLocalization();
 // ...
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
 ```
 
 ```mermaid
 flowchart LR
-    R[Requisição] --> A[CorrelationId] --> B[HttpLogging] --> C[ExceptionHandler] --> D[Localization] --> E[Controller]
-    E -.resposta.-> D -.-> C -.-> B -.-> A -.-> S[Resposta]
+    R[Requisição] --> A[CorrelationId] --> B[HttpLogging] --> C[ExceptionHandler] --> D[Localization] --> F[Authentication] --> G[Authorization] --> E[Controller]
+    E -.resposta.-> G -.-> F -.-> D -.-> C -.-> B -.-> A -.-> S[Resposta]
 ```
+
+Sem um token válido, a requisição para no `Authorization` e volta com `401`, sem chegar ao controller. Veja [Autenticação e usuários](Autenticacao-e-Usuarios).
 
 Um middleware customizado, em sua forma mínima:
 
@@ -1343,7 +1349,7 @@ O `AddControllers()` registra a fábrica padrão. Um `Configure` comum poderia r
 
 **Custos e alternativas.** O campo `type` poderia apontar para páginas próprias, explicando cada tipo de erro do negócio (`/erros/saldo-insuficiente`). O PolicyDesk usa os links padrão da RFC do HTTP, mais simples.
 
-**Para praticar.** Chame `GET /api/rota-inexistente`, `DELETE /api/apolices` (método não permitido) e um `POST` com `Content-Type: text/plain`. Confira que as três respostas têm `errors` e `traceId`.
+**Para praticar.** Com o token no cabeçalho `Authorization`, chame `GET /api/rota-inexistente`, `DELETE /api/apolices` (método não permitido) e um `POST` com `Content-Type: text/plain`. Confira que as três respostas têm `errors` e `traceId`. Depois repita sem o token: agora todas param antes, com `401`.
 
 ---
 
@@ -1420,7 +1426,7 @@ services.AddOptions<BusinessOptions>()
 
 O fuso de negócio segue o mesmo caminho: a `BusinessOptions` confere que o identificador existe no sistema. Um `America/Inexistente` derruba a aplicação na subida, com a mensagem do `.resx`.
 
-**Custos e alternativas.** Para validações mais ricas, é possível usar *Data Annotations* (`[Required]`) com `ValidateDataAnnotations()`, ou uma classe que implementa `IValidateOptions<T>`. O PolicyDesk usa `Validate` com uma expressão, suficiente para duas regras.
+**Custos e alternativas.** Para validações mais ricas, é possível usar *Data Annotations* (`[Required]`) com `ValidateDataAnnotations()`, ou uma classe que implementa `IValidateOptions<T>`. O PolicyDesk usa `Validate` com uma expressão para cada uma das três opções (`DatabaseOptions`, `BusinessOptions` e `JwtOptions`), o que é suficiente para regras simples.
 
 **Para praticar.** Suba a API com `Business__TimeZone=America/Inexistente` e leia a mensagem no log.
 
@@ -1476,7 +1482,7 @@ services.AddSingleton(serviceProvider => new BusinessClock(
 **No PolicyDesk.**
 
 ```csharp
-// Faixas de EventId: 1xxx sinistros, 2xxx apólices, 3xxx segurados.
+// Faixas de EventId: 1xxx sinistros, 2xxx apólices, 3xxx segurados, 4xxx usuários.
 internal static partial class ApplicationLogs
 {
     [LoggerMessage(EventId = 1001, Level = LogLevel.Information,
@@ -1533,8 +1539,10 @@ O gerador produz esse código a partir da assinatura do método.
 
 ```csharp
 services.AddHealthChecks().AddDbContextCheck<PolicyDeskDbContext>("database");
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health").AllowAnonymous();
 ```
+
+O `.AllowAnonymous()` é necessário porque a política de fallback exige token em todo endpoint; quem monitora a aplicação (o App Service, o smoke test do deploy) não tem token.
 
 | Situação | Resposta |
 | --- | --- |
@@ -1617,7 +1625,7 @@ public partial class StringConverter : JsonConverter<string>
 
 O `[GeneratedRegex]` é outro gerador de código: a expressão regular é convertida em C# na compilação, sem custo de interpretação durante a execução.
 
-**Custos e alternativas.** Normalizar tudo pode ser indesejado para campos em que os espaços importam (uma senha, um texto formatado). Nesses casos, seria preciso uma exceção explícita. As normalizações específicas de cada conceito (CPF só com dígitos, e-mail em minúsculas) ficam nos validadores do domínio, porque são regras de negócio.
+**Custos e alternativas.** Normalizar tudo pode ser indesejado para campos em que os espaços importam. A senha é um caso real: hoje ela também passa pelo conversor, então `" minha  senha "` vira `"minha senha"` antes do hash. Como o cadastro e o login passam pelo mesmo conversor, o login continua funcionando, mas senhas que diferem só nos espaços viram a mesma. Para evitar isso, seria preciso uma exceção explícita, como um `[JsonConverter]` próprio no campo `Senha`. As normalizações específicas de cada conceito (CPF só com dígitos, e-mail em minúsculas) ficam nos validadores do domínio, porque são regras de negócio.
 
 **Para praticar.** Cadastre um segurado com o nome `"   Ana    Souza "` e confira como ele foi gravado.
 
@@ -1648,18 +1656,15 @@ public static class RequestPolicyJsonBuilder
         DateOnly? startDate = null,
         DateOnly? endDate = null)
     {
-        var faker = new Faker();
-        var today = BusinessClockBuilder.DefaultToday;
-        return new RequestPolicyJson
-        {
-            SeguradoId = policyholderId ?? Guid.NewGuid(),
-            Descricao = description ?? faker.Commerce.ProductName(),
-            ValorCobertura = coverageAmount ?? faker.Finance.Amount(1000, 100000),
-            ValorPremio = premiumAmount ?? faker.Finance.Amount(10, 1000),
-            InicioVigencia = startDate ?? today.AddDays(-1),
-            FimVigencia = endDate ?? today.AddDays(30)
-        };
-    }
+        DateOnly? endDate = null) =>
+        new Faker<RequestPolicyJson>()
+            .RuleFor(request => request.SeguradoId, f => policyholderId ?? f.Random.Guid())
+            .RuleFor(request => request.Descricao, f => description ?? f.Commerce.ProductName())
+            .RuleFor(request => request.ValorCobertura, f => coverageAmount ?? f.Finance.Amount(1000, 100000))
+            .RuleFor(request => request.ValorPremio, f => premiumAmount ?? f.Finance.Amount(10, 1000))
+            .RuleFor(request => request.InicioVigencia, _ => startDate ?? BusinessClockBuilder.DefaultToday.AddDays(-1))
+            .RuleFor(request => request.FimVigencia, _ => endDate ?? BusinessClockBuilder.DefaultToday.AddDays(30))
+            .Generate();
 }
 ```
 
@@ -1710,7 +1715,7 @@ public static Claim BuildWithStatus(ClaimStatus status, Guid? policyId = null)
 }
 ```
 
-**O ponto mais importante.** Como `Status` tem `private set`, o teste **não pode** simplesmente atribuir o status. O *Object Mother* percorre as transições reais. Isso significa que **até os testes respeitam a máquina de estados**: não existe teste com um sinistro "pago sem aprovação", porque esse estado é impossível de construir.
+**O ponto mais importante.** Como `Status` tem `private set`, o teste **não pode** simplesmente atribuir o status. O *Object Mother* percorre as transições reais. Isso significa que **até os testes respeitam a máquina de estados**: não existe teste com um sinistro "pago sem aprovação". Vale notar que o ponto de partida, o `Build`, cria o sinistro por reflexão (`Activator.CreateInstance` e o Bogus preenchendo os `private set`), para gerar dados variados sem passar pelo `Create`; quem precisa do caminho de criação real usa o `BuildToCreate`. Daí em diante, o status só muda pelas transições de verdade.
 
 **Custos e alternativas.** Object Mothers tendem a crescer com variações ("sinistro aprovado de valor alto em apólice cancelada..."). Quando isso acontece, combiná-lo com Test Data Builders (como o PolicyDesk faz) mantém o número de métodos pequeno.
 
@@ -1726,30 +1731,33 @@ public static Claim BuildWithStatus(ClaimStatus status, Guid? policyId = null)
 
 **O problema.** A sintaxe do Moq (`Setup`, `It.IsAny`, `ReturnsAsync`) se repete em dezenas de testes. Se a assinatura de um repositório mudar (um parâmetro novo, por exemplo), todos esses testes quebram.
 
-**A solução.** Uma classe por dublê, com métodos que descrevem o comportamento desejado e devolvem a própria classe, para poder encadear chamadas.
+**A solução.** Uma classe por dublê, com métodos que descrevem o comportamento desejado e um `Build()` que entrega o dublê pronto.
 
 **No PolicyDesk.**
 
 ```csharp
 public class ClaimsUpdateOnlyRepositoryBuilder
 {
-    private readonly Mock<IClaimsUpdateOnlyRepository> _repository = new();
+    private readonly Mock<IClaimsUpdateOnlyRepository> _mock = new();
 
-    public ClaimsUpdateOnlyRepositoryBuilder GetByIdForUpdate(Claim claim)
+    public void GetByIdForUpdate(Claim claim)
     {
-        _repository.Setup(r => r.GetByIdForUpdateAsync(claim.Id, It.IsAny<CancellationToken>())).ReturnsAsync(claim);
-        return this;   // permite encadear
+        _mock.Setup(r => r.GetByIdForUpdateAsync(claim.Id, It.IsAny<CancellationToken>())).ReturnsAsync(claim);
     }
 
-    public IClaimsUpdateOnlyRepository Build() => _repository.Object;
+    public IClaimsUpdateOnlyRepository Build() => _mock.Object;
 }
 ```
 
 No teste:
 
 ```csharp
-var repository = new ClaimsUpdateOnlyRepositoryBuilder().GetByIdForUpdate(claim).Build();
+var claimsUpdateOnlyRepositoryBuilder = new ClaimsUpdateOnlyRepositoryBuilder();
+claimsUpdateOnlyRepositoryBuilder.GetByIdForUpdate(claim);
+var repository = claimsUpdateOnlyRepositoryBuilder.Build();
 ```
+
+Os métodos não devolvem o próprio builder, então as chamadas ficam em linhas separadas, e não encadeadas em uma interface fluente. Isso facilita configurar o dublê só quando faz sentido (`if (claim is not null) ...`).
 
 O teste não precisa conhecer o Moq. E, se a assinatura do repositório mudar, o ajuste é feito em um lugar só.
 
@@ -1826,14 +1834,13 @@ Isso só é possível porque a aplicação depende de **interfaces entregues pel
 **No PolicyDesk.**
 
 ```csharp
-[Fact(DisplayName = nameof(Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise))]
+[Fact(DisplayName = nameof(Deve_Aprovar_Quando_SinistroEstiverEmAnalise))]
 [Trait("Application", "Claims - Approve")]
-public async Task Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise()
+public async Task Deve_Aprovar_Quando_SinistroEstiverEmAnalise()
 {
     // Arrange
-    var claim = ClaimBuilder.Build();
-    claim.StartAnalysis();
-    var (useCase, unitOfWork) = CreateUseCase(claim);
+    var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.InAnalysis);
+    var useCase = CreateUseCase(claim);
 
     // Act
     await useCase.ExecuteAsync(claim.Id);
@@ -1841,7 +1848,6 @@ public async Task Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise()
     // Assert
     claim.Status.ShouldBe(ClaimStatus.Approved);
     claim.ApprovedAt.ShouldNotBeNull();
-    unitOfWork.Verify(work => work.CommitAsync(), Times.Once);
 }
 ```
 
@@ -1850,7 +1856,7 @@ public async Task Deve_AprovarEConfirmar_Quando_SinistroEstiverEmAnalise()
 A convenção de nomes, `Deve_<Resultado>_Quando_<Condição>`, transforma o nome do teste em uma frase de especificação. Uma lista de testes que falharam vira uma lista de regras quebradas:
 
 ```
-❌ Deve_LancarValidacaoSemConfirmar_Quando_SinistroNaoEstiverEmAnalise
+❌ Deve_LancarRegra_Quando_SinistroNaoEstiverEmAnalise
 ```
 
 **Custos e alternativas.** Outra convenção popular é *Given-When-Then*, vinda do BDD, que diz a mesma coisa com outras palavras. O importante é a equipe escolher uma e seguir.
@@ -1892,7 +1898,7 @@ A convenção de nomes, `Deve_<Resultado>_Quando_<Condição>`, transforma o nom
 | Repository / ISP | `Domain/Repositories/`, `Infrastructure/DataAccess/Repositories/` |
 | Unit of Work | `Infrastructure/DataAccess/UnitOfWork.cs` |
 | Optimistic Lock | `Infrastructure/DataAccess/Mappings/*Map.cs` (`IsRowVersion`) |
-| Soft Delete | `PolicyholderMap.cs` (`HasQueryFilter`) |
+| Soft Delete | `PolicyholderMap.cs`, `UserMap.cs` (`HasQueryFilter`) |
 | Upsert | `PolicyholdersRepository.RegisterOrReactivateAsync` |
 | Exception Translation | `UnitOfWork.cs` |
 | Pipeline de Middlewares | `Program.cs`, `Observability/CorrelationId.cs` |

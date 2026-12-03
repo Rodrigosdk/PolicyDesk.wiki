@@ -123,11 +123,11 @@ flowchart LR
 
 Aqui mora o conhecimento sobre seguros, escrito em C# puro.
 
-- **Entidades** (`Entities/`): `Policyholder`, `Policy` e `Claim`. Elas não são só "sacos de dados": cada uma protege as próprias regras. `Claim.Approve()` se recusa a aprovar um sinistro que não está em análise.
+- **Entidades** (`Entities/`): `Policyholder`, `Policy`, `Claim` e `User`. Elas não são só "sacos de dados": cada uma protege as próprias regras. `Claim.Approve()` se recusa a aprovar um sinistro que não está em análise.
 - **Enums** (`Enums/`): `PolicyStatus` e `ClaimStatus`, os estados possíveis.
 - **Validadores** (`Validations/`): `CpfValidator`, `EmailValidator`, `PhoneValidator`, `FieldLimits` e `MoneyLimits`.
 - **Relógio de negócio** (`SeedWorks/BusinessClock`): responde "que dia é hoje" no fuso de Brasília.
-- **Contratos** (`Repositories/`): as interfaces dos repositórios e do `IUnitOfWork`, que a infraestrutura implementa.
+- **Contratos** (`Repositories/` e `Security/`): as interfaces dos repositórios, do `IUnitOfWork`, do hash de senha (`IPasswordHashing`) e da geração de token (`IAccessTokenGenerator`), que a infraestrutura implementa.
 
 Depende apenas do projeto `Exception` (para lançar erros com mensagens traduzidas) e da biblioteca `libphonenumber-csharp` (para validar telefones). Aprofunde em [Modelo de Domínio](Modelo-de-Dominio).
 
@@ -161,7 +161,7 @@ Implementa os contratos do domínio usando o **Entity Framework Core** (EF Core)
 - `Security/`: o hash de senha com Argon2id e a geração do token JWT, que implementam contratos declarados no domínio.
 - As **migrations**, que versionam a estrutura do banco.
 
-Quase tudo aqui é `internal`: o resto da solução só enxerga as interfaces e um único método público, `AddInfrastructure`. Aprofunde em [Persistência e Banco de Dados](Persistencia-e-Banco-de-Dados).
+Quase tudo aqui é `internal`: o resto da solução só enxerga as interfaces, o método `AddInfrastructure`, o `DatabaseMigration` (usado pelo `Program.cs` para migrar em desenvolvimento) e as classes de opções (`DatabaseOptions`, `BusinessOptions`, `JwtOptions`). Aprofunde em [Persistência e Banco de Dados](Persistencia-e-Banco-de-Dados).
 
 ### `PolicyDesk.Api`: a porta de entrada
 

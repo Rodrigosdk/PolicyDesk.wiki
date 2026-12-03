@@ -308,7 +308,7 @@ private static async Task EnsureActiveUserAsync(TokenValidatedContext context)
 
 ### O `401` no formato da API
 
-Por padrão, o ASP.NET responde a uma requisição sem token com um `401` **sem corpo**. Isso quebraria a promessa de que todo erro tem `errors` e `traceId` (veja [Tratamento de Erros](Tratamento-de-Erros#o-contrato-problemdetails)). O `OnChallenge` assume a resposta e escreve o erro no formato de sempre:
+Por padrão, o JWT Bearer responde a uma requisição sem token com um `401` **sem corpo**. No PolicyDesk, o `UseStatusCodePages` ainda completaria essa resposta, mas com uma mensagem genérica do framework (`"Unauthorized"`, em inglês), fora da promessa de mensagens claras e traduzidas (veja [Tratamento de Erros](Tratamento-de-Erros#o-contrato-problemdetails)). O `OnChallenge` assume a resposta e escreve o erro no formato de sempre, com a mensagem no idioma pedido:
 
 ```json
 {

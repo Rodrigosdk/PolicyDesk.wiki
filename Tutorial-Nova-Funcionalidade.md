@@ -73,7 +73,7 @@ Escrever o teste primeiro obriga a pensar em **como o código vai ser usado** an
 
 ```csharp
 [Fact(DisplayName = nameof(Deve_VoltarParaAnalise_Quando_ReabrirSinistroNegado))]
-[Trait("Domain", "Claims - Reopen")]
+[Trait("Domain", "Claims - Reabertura")]
 public void Deve_VoltarParaAnalise_Quando_ReabrirSinistroNegado()
 {
     var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied);
@@ -86,7 +86,7 @@ public void Deve_VoltarParaAnalise_Quando_ReabrirSinistroNegado()
 }
 
 [Theory(DisplayName = nameof(Deve_LancarRegraDeDominio_Quando_ReabrirSinistroNaoNegado))]
-[Trait("Domain", "Claims - Reopen")]
+[Trait("Domain", "Claims - Reabertura")]
 [InlineData(ClaimStatus.Pending)]
 [InlineData(ClaimStatus.InAnalysis)]
 [InlineData(ClaimStatus.Approved)]
@@ -161,7 +161,7 @@ Se a chave faltar no arquivo em inglês, nada quebra: quem pedir `Accept-Languag
 A IDE regenera o `ResourcesMessageException.Designer.cs`, e os testes do passo 1 passam a compilar e passar. Esse é o 🟢:
 
 ```bash
-dotnet test tests/src/PolicyDesk.Domain.Tests --filter "Domain=Claims - Reopen"
+dotnet test tests/src/PolicyDesk.Domain.Tests --filter "Domain=Claims - Reabertura"
 ```
 
 ---
@@ -190,62 +190,58 @@ Por que uma classe nova, e não reaproveitar a `RequestDenyClaimJson`? Porque s�
 ```csharp
 public class ReopenClaimUseCaseTests
 {
-    [Fact(DisplayName = nameof(Deve_ReabrirEConfirmar_Quando_SinistroEstiverNegadoEHouverSaldo))]
+    [Fact(DisplayName = nameof(Deve_Reabrir_Quando_SinistroEstiverNegadoEHouverSaldo))]
     [Trait("Application", "Claims - Reopen")]
-    public async Task Deve_ReabrirEConfirmar_Quando_SinistroEstiverNegadoEHouverSaldo()
+    public async Task Deve_Reabrir_Quando_SinistroEstiverNegadoEHouverSaldo()
     {
         var policy = PolicyBuilder.Build(coverageAmount: 10_000);
         var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied, policy.Id);
-        var (useCase, unitOfWork) = CreateUseCase(claim, policy, committedAmount: 0);
+        var useCase = CreateUseCase(claim, policy, committedAmount: 0);
 
         await useCase.ExecuteAsync(claim.Id, new RequestReopenClaimJson { Justificativa = "Novos documentos" });
 
         claim.Status.ShouldBe(ClaimStatus.InAnalysis);
-        unitOfWork.Verify(work => work.CommitAsync(), Times.Once);
     }
 
-    [Fact(DisplayName = nameof(Deve_LancarRegraSemConfirmar_Quando_NaoHouverSaldoNaCobertura))]
+    [Fact(DisplayName = nameof(Deve_LancarRegraSemAlterar_Quando_NaoHouverSaldoNaCobertura))]
     [Trait("Application", "Claims - Reopen")]
-    public async Task Deve_LancarRegraSemConfirmar_Quando_NaoHouverSaldoNaCobertura()
+    public async Task Deve_LancarRegraSemAlterar_Quando_NaoHouverSaldoNaCobertura()
     {
         var policy = PolicyBuilder.Build(coverageAmount: 10_000);
         var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied, policy.Id);
-        var (useCase, unitOfWork) = CreateUseCase(claim, policy, committedAmount: 10_000);
+        var useCase = CreateUseCase(claim, policy, committedAmount: 10_000);
 
-        await Should.ThrowAsync<DomainRuleException>(() =>
-            useCase.ExecuteAsync(claim.Id, new RequestReopenClaimJson { Justificativa = "Novos documentos" }));
+        await useCase.ExecuteAsync(claim.Id, new RequestReopenClaimJson { Justificativa = "Novos documentos" })
+            .ShouldThrowAsync<DomainRuleException>();
 
         claim.Status.ShouldBe(ClaimStatus.Denied);
-        unitOfWork.Verify(work => work.CommitAsync(), Times.Never);
     }
 
-    [Fact(DisplayName = nameof(Deve_LancarValidacaoSemConfirmar_Quando_JustificativaForVazia))]
+    [Fact(DisplayName = nameof(Deve_LancarValidacaoSemAlterar_Quando_JustificativaForVazia))]
     [Trait("Application", "Claims - Reopen")]
-    public async Task Deve_LancarValidacaoSemConfirmar_Quando_JustificativaForVazia()
+    public async Task Deve_LancarValidacaoSemAlterar_Quando_JustificativaForVazia()
     {
         var policy = PolicyBuilder.Build();
         var claim = ClaimBuilder.BuildWithStatus(ClaimStatus.Denied, policy.Id);
-        var (useCase, unitOfWork) = CreateUseCase(claim, policy);
+        var useCase = CreateUseCase(claim, policy);
 
-        await Should.ThrowAsync<ErrorOnValidationException>(() =>
-            useCase.ExecuteAsync(claim.Id, new RequestReopenClaimJson { Justificativa = "  " }));
+        await useCase.ExecuteAsync(claim.Id, new RequestReopenClaimJson { Justificativa = "  " })
+            .ShouldThrowAsync<ErrorOnValidationException>();
 
-        unitOfWork.Verify(work => work.CommitAsync(), Times.Never);
+        claim.Status.ShouldBe(ClaimStatus.Denied);
     }
 
-    [Fact(DisplayName = nameof(Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir))]
+    [Fact(DisplayName = nameof(Deve_LancarNaoEncontrado_Quando_SinistroNaoExistir))]
     [Trait("Application", "Claims - Reopen")]
-    public async Task Deve_LancarNaoEncontradoSemConfirmar_Quando_SinistroNaoExistir()
+    public async Task Deve_LancarNaoEncontrado_Quando_SinistroNaoExistir()
     {
-        var (useCase, unitOfWork) = CreateUseCase();
+        var useCase = CreateUseCase();
 
-        await Should.ThrowAsync<NotFoundException>(() =>
-            useCase.ExecuteAsync(Guid.NewGuid(), new RequestReopenClaimJson { Justificativa = "x" }));
-
-        unitOfWork.Verify(work => work.CommitAsync(), Times.Never);
+        await useCase.ExecuteAsync(Guid.NewGuid(), new RequestReopenClaimJson { Justificativa = "x" })
+            .ShouldThrowAsync<NotFoundException>();
     }
 
-    private static (ReopenClaimUseCase, Mock<IUnitOfWork>) CreateUseCase(
+    private static ReopenClaimUseCase CreateUseCase(
         Claim? claim = null, Policy? policy = null, decimal committedAmount = 0)
     {
         var claimsUpdate = new ClaimsUpdateOnlyRepositoryBuilder();
@@ -256,26 +252,24 @@ public class ReopenClaimUseCaseTests
         if (policy is not null)
             policiesUpdate.GetByIdForUpdate(policy);
 
-        var claimsRead = new ClaimsReadOnlyRepositoryBuilder().SumCommittedAmount(committedAmount);
-        var unitOfWork = UnitOfWorkBuilder.Build();
+        var claimsRead = new ClaimsReadOnlyRepositoryBuilder();
+        claimsRead.SumCommittedAmount(committedAmount);
 
-        var useCase = new ReopenClaimUseCase(
+        return new ReopenClaimUseCase(
             claimsUpdate.Build(),
             claimsRead.Build(),
             policiesUpdate.Build(),
-            unitOfWork.Object,
-            NullLogger<ReopenClaimUseCase>.Instance);
-
-        return (useCase, unitOfWork);
+            UnitOfWorkBuilder.Build(),
+            LoggerBuilder.Build<ReopenClaimUseCase>());
     }
 }
 ```
 
 O que observar:
 
-- O teste mais importante é o segundo: **sem saldo, nada muda**. O sinistro continua negado e nada é gravado.
-- Os builders de repositório (`ClaimsUpdateOnlyRepositoryBuilder`, `PoliciesUpdateOnlyRepositoryBuilder`, `ClaimsReadOnlyRepositoryBuilder`) já existem no `CommonTestUtilities`. Eles configuram os dublês do Moq em uma linha legível.
-- Todo caminho de erro confere `Times.Never` no `CommitAsync`.
+- O teste mais importante é o segundo: **sem saldo, nada muda**. O sinistro continua negado.
+- Os builders de repositório (`ClaimsUpdateOnlyRepositoryBuilder`, `PoliciesUpdateOnlyRepositoryBuilder`, `ClaimsReadOnlyRepositoryBuilder`) já existem no `CommonTestUtilities`. Cada método configura uma resposta do dublê do Moq; por isso são chamados em linhas separadas, antes do `Build()`.
+- Todo caminho de erro confere a exceção **e** que o sinistro não mudou, o mesmo padrão dos testes dos outros casos de uso.
 
 ---
 
@@ -400,7 +394,7 @@ public async Task<IActionResult> Reopen(
 
 ```csharp
 [Fact(DisplayName = nameof(Deve_PermitirNovaAprovacao_Quando_SinistroNegadoForReaberto))]
-[Trait("Integration", "Claims - Workflow")]
+[Trait("Integration", "Claims - Fluxo")]
 public async Task Deve_PermitirNovaAprovacao_Quando_SinistroNegadoForReaberto()
 {
     var claim = await RegisterClaimForNewPolicy();

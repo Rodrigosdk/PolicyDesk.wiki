@@ -32,7 +32,7 @@ O PolicyDesk usa o **GitHub Actions**, o serviço de automação do próprio Git
 | **Job** | Um conjunto de passos que roda em uma máquina | `Build e testes`, `Imagem Docker`, `Deploy em produção` |
 | **Runner** | A máquina virtual que executa o job, criada do zero e descartada no final | `ubuntu-latest`, já com Docker e Git |
 | **Step** | Um passo dentro do job: um comando ou uma *action* | `dotnet build`, `dotnet test` |
-| **Action** | Um passo pronto e reutilizável, publicado por alguém | `actions/checkout@v4` baixa o código; `actions/setup-dotnet@v4` instala o .NET |
+| **Action** | Um passo pronto e reutilizável, publicado por alguém | `actions/checkout@v7` baixa o código; `actions/setup-dotnet@v6` instala o .NET |
 | **Artefato** | Um arquivo produzido por um job e guardado para os próximos jobs (ou para download) | O bundle de migrations, o relatório de cobertura |
 | **Secret** | Um valor sensível, guardado criptografado pelo GitHub e nunca exibido nos logs | `AZURE_CLIENT_ID`, `DATABASE_CONNECTION_STRING` |
 | **Environment** | Um ambiente de destino (como "produção"), com secrets próprios e regras de proteção | `production`, que só aceita deploy a partir da `main` |
@@ -110,7 +110,7 @@ Um único job, `Build e testes`, em `ubuntu-latest`:
 | Passo | Comando | Por quê |
 | --- | --- | --- |
 | SDK | `actions/setup-dotnet` com `global-json-file` | A mesma versão do SDK local, sem número repetido no YAML |
-| Cache | `actions/cache` em `~/.nuget/packages` | A chave usa `Directory.Packages.props` e os `.csproj`: muda só quando as dependências mudam |
+| Cache | `actions/cache` na pasta de `NUGET_PACKAGES` (`$GITHUB_WORKSPACE/.nuget/packages`) | A chave usa `global.json`, `Directory.Packages.props` e os `.csproj`: muda só quando o SDK ou as dependências mudam |
 | Restore | `dotnet restore` | Separado do build, para o cache ter efeito |
 | Vulnerabilidades | `dotnet list package --vulnerable --include-transitive` | Falha se algum pacote, mesmo indireto, tiver vulnerabilidade conhecida |
 | Build | `dotnet build -c Release` | Com `TreatWarningsAsErrors`, qualquer aviso de analisador ou de estilo quebra o CI |
@@ -149,9 +149,11 @@ Depois do CI, dois jobs rodam ao mesmo tempo, porque um não depende do outro.
 **Bundle de migrations.** Gera o **migrations bundle**, um executável autocontido com todas as migrations:
 
 ```bash
+dotnet tool restore   # instala o dotnet-ef na versão fixada no manifesto de ferramentas
+
 dotnet restore src/Backend/PolicyDesk.Infrastructure/PolicyDesk.Infrastructure.csproj --runtime linux-x64
 
-dotnet ef migrations bundle --self-contained --runtime linux-x64 \
+dotnet ef migrations bundle --configuration Release --self-contained --runtime linux-x64 \
   --project src/Backend/PolicyDesk.Infrastructure \
   --startup-project src/Backend/PolicyDesk.Infrastructure \
   --output artifacts/migrations/efbundle
@@ -162,7 +164,7 @@ O `dotnet restore --runtime linux-x64` é necessário porque o bundle autocontid
 **Imagem Docker.** Gera a imagem da API a partir do **mesmo `docker/Dockerfile`** usado no desenvolvimento local, e a publica no **GitHub Container Registry** (`ghcr.io`):
 
 ```yaml
-- uses: docker/build-push-action@v6
+- uses: docker/build-push-action@v7
   with:
     context: .
     file: docker/Dockerfile
@@ -176,14 +178,20 @@ O `dotnet restore --runtime linux-x64` é necessário porque o bundle autocontid
 
 - **Duas tags.** A tag com o **SHA do commit** é imutável: ela identifica exatamente o código que está no ar, e é a que vai para produção. A tag `latest` é só um apelido para a mais recente.
 - **Etiquetas OCI.** A imagem leva `org.opencontainers.image.source` (que liga o pacote ao repositório no GitHub) e `org.opencontainers.image.revision` (o commit).
-- **Cache.** As camadas da imagem ficam no cache do GitHub Actions (`type=gha`). Se só o código mudou, a restauração dos pacotes NuGet não é refeita.
+- **Cache.** As camadas da imagem ficam no cache do GitHub Actions (`type=gha`). Hoje o ganho é pequeno: o Dockerfile copia o repositório inteiro antes do `dotnet publish`, então qualquer mudança de código refaz também a restauração dos pacotes. Copiar antes só os `.csproj` e rodar um `dotnet restore` separado deixaria essa etapa em cache.
 - **Permissões mínimas.** Só esse job recebe `packages: write`, e ele usa o `GITHUB_TOKEN` temporário da execução para publicar. Nenhum segredo extra.
 
 O princípio é **build once, deploy many**: o job de deploy não compila nada. Ele usa o bundle e a imagem gerados aqui, que são exatamente o que passou no CI.
 
 ### 3. Infraestrutura (só quando ela muda)
 
-O job `changes` compara o commit novo com o anterior. Se o push alterou `infra/main.bicep` ou `infra/bootstrap.sh`, o job `infra` aplica o `main.bicep` antes do deploy:
+O job `changes` decide se a infraestrutura precisa ser aplicada:
+
+- Em um **push**, compara o estado anterior da branch (`github.event.before`) com o commit novo. Se `infra/main.bicep` ou `infra/bootstrap.sh` mudaram, o job `infra` aplica o `main.bicep` antes do deploy.
+- Se o estado anterior não existe ou não está disponível (o primeiro push da branch, um histórico reescrito), aplica por garantia.
+- Em uma **execução manual** (`workflow_dispatch`), **nunca** aplica: o disparo manual só refaz o deploy da aplicação.
+
+Quando aplica, estes são os passos:
 
 | Passo | O que faz |
 | --- | --- |
@@ -250,7 +258,7 @@ sequenceDiagram
 - A *federated credential* só aceita tokens do repositório **e** do environment `production`. Um workflow de outra branch, ou de um fork, não consegue o acesso.
 - **O formato do *subject* depende do repositório.** Repositórios mais novos usam o formato com os ids numéricos do dono e do repositório (`repo:Rodrigosdk@61851910/PolicyDesk@1430040504:environment:production`), que não muda se o repositório for renomeado. Os mais antigos usam só os nomes (`repo:Rodrigosdk/PolicyDesk:environment:production`). O `bootstrap.sh` pergunta ao GitHub qual formato o repositório usa (`gh api repos/<repo>/actions/oidc/customization/sub`) e cria a credencial com o *subject* exato.
 - A identidade tem o papel **Contributor**, e só sobre o grupo de recursos `rg-policydesk`. Precisa desse alcance porque o job de infraestrutura aplica o Bicep, que gerencia também o banco e o plano. Não acessa outros grupos de recursos nem a assinatura.
-- O job pede `id-token: write` só para si. Os outros jobs não podem emitir tokens.
+- Só os jobs `infra` e `deploy` pedem `id-token: write`. Os outros não podem emitir tokens.
 
 Os valores ficam no environment `production`:
 
@@ -314,6 +322,7 @@ flowchart LR
 | `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `false` | O contêiner não precisa do disco compartilhado do App Service; tudo o que importa fica no banco |
 | `DOCKER_REGISTRY_SERVER_URL` | `https://ghcr.io` | De onde baixar a imagem. Sem usuário e senha, porque a imagem é pública |
 | `Jwt__SigningKey` | O parâmetro seguro `jwtSigningKey` | A chave que assina os tokens de acesso. Vem do secret `JWT_SIGNING_KEY` e nunca fica no repositório |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | O parâmetro opcional `otlpEndpoint`; só é criado se ele for informado | Para onde exportar traces, métricas e logs. Veja [Observabilidade](Observabilidade) |
 | Connection string | Tipo `Custom`, nome `DbConnection` | Vira a variável `CUSTOMCONNSTR_DbConnection`, que o ASP.NET Core lê como `ConnectionStrings:DbConnection` |
 
 Bicep é a linguagem de infraestrutura como código da própria Azure. Ele é **declarativo** e **idempotente**: rodar de novo só ajusta o que mudou.
@@ -349,7 +358,7 @@ O script, que pode ser rodado de novo sem duplicar nada:
 
 Depois disso, um merge em `main` publica a API em https://policydesk-api-rodrigo.azurewebsites.net.
 
-Variáveis opcionais: `APP_NAME` (padrão `policydesk-api-rodrigo`), `RESOURCE_GROUP`, `LOCATION`, `GITHUB_REPO` e `DB_ADMIN_PASSWORD`. Rodar o script de novo sem `DB_ADMIN_PASSWORD` **troca a senha do banco**, e o script atualiza ao mesmo tempo o Web App e o secret. O mesmo vale para `JWT_SIGNING_KEY`: sem ela, o script gera uma chave nova, e todos os tokens já emitidos deixam de valer (os usuários só precisam entrar de novo).
+Variáveis opcionais: `APP_NAME` (padrão `policydesk-api-rodrigo`), `RESOURCE_GROUP`, `LOCATION`, `GITHUB_REPO`, `GITHUB_ENVIRONMENT` (padrão `production`), `DB_ADMIN_PASSWORD` e `JWT_SIGNING_KEY`. Rodar o script de novo sem `DB_ADMIN_PASSWORD` **troca a senha do banco**, e o script atualiza ao mesmo tempo o Web App e o secret. O mesmo vale para `JWT_SIGNING_KEY`: sem ela, o script gera uma chave nova, e todos os tokens já emitidos deixam de valer (os usuários só precisam entrar de novo).
 
 ### Por que West US 2, e não Brazil South?
 
@@ -398,7 +407,7 @@ Se o repositório fosse privado, a imagem também seria, e o App Service precisa
 
 ## Melhorias possíveis
 
-1. **Fixar as Actions por SHA** (`actions/checkout@<sha>`) em vez de `@v4`. Protege contra uma tag movida maliciosamente; o Dependabot continua atualizando.
+1. **Fixar as Actions por SHA** (`actions/checkout@<sha>`) em vez de tags como `@v7`. Protege contra uma tag movida maliciosamente; o Dependabot continua atualizando.
 2. **Aprovação manual** no environment `production` (*required reviewers*), para que o deploy espere um clique.
 3. **Verificação de formatação** no CI, depois de alinhar o código ao `dotnet format`.
 4. **Varredura da imagem** com uma ferramenta como o Trivy, para encontrar vulnerabilidades nos pacotes do sistema da imagem antes do deploy.
@@ -410,7 +419,7 @@ Se o repositório fosse privado, a imagem também seria, e o App Service precisa
 
 - **CI** compila e testa cada mudança; **CD** publica cada versão aprovada, sempre pelo mesmo caminho.
 - O CD reaproveita o CI, gera o bundle e a **imagem Docker** uma vez, e publica exatamente o que foi testado.
-- O login na Azure usa **OIDC**: nenhuma senha de longa duração fica guardada, e a identidade só pode mexer no Web App.
+- O login na Azure usa **OIDC**: nenhuma senha de longa duração fica guardada, e a identidade só pode mexer no grupo de recursos `rg-policydesk`.
 - As **migrations** rodam antes de publicar a API, e um **smoke test** confirma que tudo subiu.
 - A infraestrutura é **código** (Bicep), e um único script prepara a Azure e o GitHub.
 

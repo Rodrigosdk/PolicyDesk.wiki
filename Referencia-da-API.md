@@ -109,7 +109,7 @@ A documentação interativa (`/swagger`) e a especificação OpenAPI (`/openapi/
 | URLs | Minúsculas | Consistência |
 | `X-Trace-Id` | Presente em **todas** as respostas | Para encontrar a requisição nos logs |
 | `Accept-Language` | `pt-BR` (padrão) ou `en`. Ausente ou não suportado: português | Mensagens de erro no idioma do usuário |
-| `Authorization` | `Bearer <token>` em todo endpoint, menos no cadastro de usuário, no login e no `/health`. Sem ele, `401` | Só quem tem conta usa a API. Veja [Autenticação e usuários](Autenticacao-e-Usuarios) |
+| `Authorization` | `Bearer <token>` em todo endpoint, menos no cadastro de usuário, no login, no `/health` e, com o Swagger ligado, no `/openapi/v1.json` e no `/`. Sem ele, `401` | Só quem tem conta usa a API. Veja [Autenticação e usuários](Autenticacao-e-Usuarios) |
 
 ### Paginação
 
@@ -358,7 +358,7 @@ GET /api/apolices?seguradoId=9b2f3c1e-0d4a-4b8e-9f6a-2c1d3e4f5a6b&status=Ativa&p
 | Resposta | Quando |
 | --- | --- |
 | `200` | Página, possivelmente vazia |
-| `400` | `status` inexistente; `pagina` ou `tamanhoPagina` fora dos limites |
+| `400` | `status` inexistente (recusado já na leitura da URL, com a mensagem do framework, em inglês: `"The value 'X' is not valid."`); `pagina` ou `tamanhoPagina` fora dos limites |
 
 #### `GET /api/apolices/{id}`
 

@@ -124,7 +124,7 @@ O C# e o PostgreSQL têm convenções diferentes, e cada lado segue a sua. O map
 | Instantes (`created_at`, `approved_at`, `paid_at`...) | `timestamp with time zone` | Um ponto exato no tempo, sempre gravado em UTC |
 | Dinheiro (`coverage_amount`, `premium_amount`, `amount`) | `numeric(18,2)` | Decimal exato, com 2 casas. Nunca use `float` para dinheiro: em ponto flutuante, `0.1 + 0.2` dá `0.30000000000000004` |
 | Status | `varchar(20)` com *check constraint* | Legível e protegido; veja abaixo |
-| Textos | `varchar(n)` | O tamanho vem do `FieldLimits`, o mesmo usado na validação |
+| Textos | `varchar(n)` | O tamanho vem do `FieldLimits`, o mesmo usado na validação. A exceção é `users.password`, em `text`: guarda o hash da senha, que não é digitado por ninguém |
 
 ### Dinheiro: por que `numeric(18,2)`
 
@@ -226,6 +226,7 @@ protected override void OnModelCreating(ModelBuilder modelBuilder)
     modelBuilder.ApplyConfiguration(new PolicyholderMap());
     modelBuilder.ApplyConfiguration(new PolicyMap());
     modelBuilder.ApplyConfiguration(new ClaimMap());
+    modelBuilder.ApplyConfiguration(new UserMap());
 }
 ```
 
@@ -530,7 +531,7 @@ dotnet ef migrations bundle --self-contained -r linux-x64 \
 ./efbundle --connection "$DB_CONNECTION"
 ```
 
-- **Não precisa do SDK nem do código-fonte** onde roda: é o mesmo arquivo gerado e testado no CI.
+- **Não precisa do SDK nem do código-fonte** onde roda: é o mesmo arquivo gerado pelo pipeline de CD, depois que o CI passa, e aplicado no deploy.
 - **É idempotente:** consulta o `__EFMigrationsHistory` e aplica só o que falta. Rodar duas vezes não causa problema.
 - **Roda antes de publicar a API.** Isso exige que cada migration seja **compatível com a versão anterior** da API, que continua no ar por alguns segundos. Remover ou renomear uma coluna é feito em duas entregas: primeiro, a API para de usar a coluna; depois, a migration a remove. Essa técnica se chama *expand/contract*.
 

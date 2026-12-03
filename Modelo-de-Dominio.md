@@ -324,7 +324,7 @@ A separação resolve isso: as regras de criação, no `Create`, valem para dado
 
 ## Validadores de valor
 
-Algumas validações são usadas em vários lugares, então ganharam classes próprias em `Domain/Validations/`. São classes estáticas, sem estado, e todas seguem o mesmo formato:
+Algumas validações são usadas em vários lugares, então ganharam classes próprias em `Domain/Validations/`. São classes estáticas, sem estado. Os validadores de CPF e de e-mail seguem este formato; o de telefone só tem `IsValid` e `NormalizeOrThrow`, porque normalizar já exige interpretar o número:
 
 | Método | O que faz | Lança exceção? |
 | --- | --- | --- |
@@ -421,6 +421,8 @@ No banco, as colunas de dinheiro são `numeric(18,2)`: até 18 dígitos no total
 public const int Cpf = 11;
 public const int Email = 254;
 public const int PolicyholderName = 150;
+public const int UserName = 150;
+public const int UserPasswordMinLength = 8;
 public const int Phone = 20;
 public const int Description = 500;
 public const int DenialReason = 1000;
@@ -504,6 +506,7 @@ No DDD, um **agregado** é um grupo de objetos tratado como uma unidade de consi
 | Segurado | `Policyholder` | — |
 | Apólice | `Policy` | `PolicyholderId` (só o id) |
 | Sinistro | `Claim` | `PolicyId` (só o id) |
+| Usuário | `User` | — (não se refere a outros agregados) |
 
 Repare: as entidades **não têm propriedades de navegação**. Não existe `policy.Policyholder` nem `policy.Claims`. Elas se referem umas às outras **só pelo id**, como recomenda Vaughn Vernon em *Implementing Domain-Driven Design*. Isso mantém cada agregado pequeno e evita carregar, sem querer, uma apólice com milhares de sinistros só para ler a descrição.
 
