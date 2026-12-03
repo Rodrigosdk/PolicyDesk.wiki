@@ -440,7 +440,7 @@ Pontos para estudar:
 1. **É seguro contra SQL injection.** Parece uma string interpolada comum, mas o `SqlQuery` transforma cada `{...}` em um **parâmetro** SQL (`@p0`, `@p1`...). O valor nunca é colado no texto do comando.
 2. **É atômico.** Verificar e gravar acontecem na mesma instrução; não há janela para outra requisição entrar no meio.
 3. **O id original é preservado.** Na reativação, o id gerado pela entidade nova é descartado, e o `201` responde o id antigo, ao qual todo o histórico está ligado.
-4. **A entidade continua validando.** O `new Policyholder(...)` acontece antes, no caso de uso. O SQL escrito à mão não pula nenhuma regra.
+4. **A entidade continua validando.** O `Policyholder.Create(...)` acontece antes, no caso de uso. O SQL escrito à mão não pula nenhuma regra.
 
 O custo: é SQL específico do PostgreSQL, fora do change tracker. É uma troca consciente: a garantia de atomicidade vale mais que a portabilidade.
 

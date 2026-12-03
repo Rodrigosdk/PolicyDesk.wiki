@@ -383,13 +383,21 @@ Decisões de design:
 
 **O problema.** Se uma entidade pode ser criada inválida, **todo código que a usa** precisa se defender: "e se a descrição estiver vazia?", "e se o valor for negativo?". A validação se espalha pelo sistema e, inevitavelmente, algum lugar esquece.
 
-**A solução.** O construtor (e cada método que muda estado) confere tudo antes de fazer qualquer coisa. Se algo estiver errado, lança uma exceção, e o objeto nunca chega a existir.
+**A solução.** O método de fábrica `Create` (e cada método que muda estado) confere tudo antes de fazer qualquer coisa. Se algo estiver errado, lança uma exceção, e o objeto nunca chega a existir. O construtor é privado, então não há como criar a entidade por fora do `Create`.
 
 **No PolicyDesk.**
 
 ```csharp
-public Policy(Guid policyholderId, string description, decimal coverageAmount,
-              decimal premiumAmount, DateOnly startDate, DateOnly endDate)
+public static Policy Create(Guid policyholderId, string description, decimal coverageAmount,
+                            decimal premiumAmount, DateOnly startDate, DateOnly endDate)
+{
+    Validate(policyholderId, description, coverageAmount, premiumAmount, startDate, endDate);
+
+    return new Policy { PolicyholderId = policyholderId, Description = description.Trim(), /* ... */ };
+}
+
+private static void Validate(Guid policyholderId, string description, decimal coverageAmount,
+                             decimal premiumAmount, DateOnly startDate, DateOnly endDate)
 {
     if (policyholderId == Guid.Empty)
         throw new DomainRuleException(ResourcesMessageException.POLICYHOLDER_REQUIRED);
@@ -400,24 +408,21 @@ public Policy(Guid policyholderId, string description, decimal coverageAmount,
     // ...
     if (endDate <= startDate)
         throw new DomainRuleException(ResourcesMessageException.POLICY_END_DATE_MUST_BE_AFTER_START_DATE);
-
-    PolicyholderId = policyholderId;
-    // ...
 }
 ```
 
-As guardas ficam alinhadas à esquerda, uma por regra, sem `if` aninhado. O "caminho feliz" vem no final, sem indentação. Esse formato é fácil de ler e fácil de estender: uma regra nova é uma linha nova.
+As guardas ficam alinhadas à esquerda, uma por regra, sem `if` aninhado. O "caminho feliz", montar o objeto, vem no `Create` depois do `Validate`, sem indentação. Esse formato é fácil de ler e fácil de estender: uma regra nova é uma linha nova.
 
 Se existe uma instância de `Policy`, ela **é válida**, e o resto do sistema pode confiar nisso. Essa ideia vem do *Design by Contract* (Bertrand Meyer): condições verificadas na entrada, e regras preservadas por todos os métodos.
 
-**Uma sutileza: o construtor do ORM.** O EF Core usa um construtor privado sem parâmetros, que **não valida**. Isso é intencional: dados antigos precisam continuar legíveis mesmo depois de uma regra nova. Veja [Modelo de Domínio › Um construtor escondido para o banco](Modelo-de-Dominio#um-construtor-escondido-para-o-banco).
+**Uma sutileza: o construtor do ORM.** O EF Core usa o mesmo construtor privado sem parâmetros, sem passar pelo `Create`, então a leitura **não valida**. Isso é intencional: dados antigos precisam continuar legíveis mesmo depois de uma regra nova. Veja [Modelo de Domínio › Um construtor escondido para o banco](Modelo-de-Dominio#um-construtor-escondido-para-o-banco).
 
 **Custos e alternativas.**
 
-- Usar exceções para validação é criticado por custo e por ser "controle de fluxo". A alternativa é o **Result Pattern**: o construtor devolveria um `Result<Policy>`, com sucesso ou uma lista de erros (bibliotecas como `FluentResults` e `ErrorOr`). O PolicyDesk escolheu exceções porque, no domínio, uma violação **é** excepcional: a camada de aplicação já validou a entrada antes (veja o [Notification Pattern](#notification-pattern)).
+- Usar exceções para validação é criticado por custo e por ser "controle de fluxo". A alternativa é o **Result Pattern**: o `Create` devolveria um `Result<Policy>`, com sucesso ou uma lista de erros (bibliotecas como `FluentResults` e `ErrorOr`). O PolicyDesk escolheu exceções porque, no domínio, uma violação **é** excepcional: a camada de aplicação já validou a entrada antes (veja o [Notification Pattern](#notification-pattern)).
 - Bibliotecas como `Ardalis.GuardClauses` oferecem `Guard.Against.NullOrWhiteSpace(...)`. O projeto usa `if` explícitos, que não exigem dependência nenhuma.
 
-**Para praticar.** Escreva um teste que tente criar `new Claim(policyId, "x", -10m, new DateOnly(2026, 3, 10))` e confira a mensagem da exceção. Depois procure o teste equivalente em `ClaimsTests.cs`.
+**Para praticar.** Escreva um teste que tente criar `Claim.Create(policyId, "x", -10m, new DateOnly(2026, 3, 10))` e confira a mensagem da exceção. Depois procure o teste equivalente em `ClaimsTests.cs`.
 
 ---
 
@@ -511,7 +516,7 @@ public static class CpfValidator
 }
 ```
 
-Cada consumidor escolhe o modo de falha de que precisa: a aplicação usa `IsValid` para **juntar** todos os erros; a entidade usa `NormalizeOrThrow` para **garantir** a regra. O mesmo formato vale para `EmailValidator`, `PhoneValidator` e, com adaptações, para `MoneyLimits` e `FieldLimits`. Os detalhes de cada um estão em [Modelo de Domínio › Validadores de valor](Modelo-de-Dominio#validadores-de-valor).
+Cada consumidor escolhe o modo de falha de que precisa: a aplicação usa `IsValid` para **juntar** todos os erros; a entidade usa as mesmas checagens e lança exceção para **garantir** a regra. O mesmo formato vale para `EmailValidator`, `PhoneValidator` e, com adaptações, para `MoneyLimits` e `FieldLimits`. Os detalhes de cada um estão em [Modelo de Domínio › Validadores de valor](Modelo-de-Dominio#validadores-de-valor).
 
 **Custos e alternativas: Value Objects.** A evolução natural seria transformar o CPF em um **Value Object**, um tipo próprio que só existe se for válido:
 
@@ -629,7 +634,7 @@ public async Task<ResponseCreatedJson> ExecuteAsync(Guid policyId, RequestClaimJ
     var committedAmount = await claimsReadOnlyRepository.SumCommittedAmountAsync(policy.Id, ct);
     policy.RegisterClaim(request.Valor, committedAmount);                             // 3
 
-    var claim = new Claim(policy.Id, request.Descricao, request.Valor, request.DataOcorrencia);
+    var claim = Claim.Create(policy.Id, request.Descricao, request.Valor, request.DataOcorrencia);
 
     await claimsWriteOnlyRepository.AddAsync(claim);
     await unitOfWork.CommitAsync(ct);                                                 // 4
@@ -1450,7 +1455,7 @@ services.AddSingleton(serviceProvider => new BusinessClock(
 
 - O `TimeProvider` é a abstração de tempo do próprio .NET (8+). Em produção, `TimeProvider.System`; nos testes, `FakeTimeProvider`.
 - O `TryAddSingleton` só registra o relógio real se ninguém tiver registrado outro antes, o que facilita a troca nos testes.
-- O caso de uso pede `clock.Today` e **passa o dia como parâmetro** para a entidade e para o repositório. O domínio continua sem depender de relógio: `new Policyholder(..., today)`.
+- O caso de uso pede `clock.Today` e **passa o dia como parâmetro** para a entidade e para o repositório. O domínio continua sem depender de relógio: `Policyholder.Create(..., today)`.
 
 **Custos e alternativas.** Uma interface própria (`IClock`, `IDateTimeProvider`) era o caminho comum antes do .NET 8. O *Ambient Context* (um `SystemTime.Now` estático e substituível) é mais curto, mas esconde a dependência e vaza estado entre testes que rodam em paralelo.
 

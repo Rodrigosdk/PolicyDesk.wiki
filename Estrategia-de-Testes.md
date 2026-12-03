@@ -166,7 +166,7 @@ public void Deve_LancarRegraDeNegocio_Quando_AprovarSinistroPendente()
 
 O que eles cobrem:
 
-- Cada verificação dos construtores de `Claim`, `Policy` e `Policyholder`.
+- Cada verificação dos métodos de fábrica (`Create`) de `Claim`, `Policy`, `Policyholder` e `User`, inclusive os limites de tamanho e de casas decimais.
 - Cada transição válida **e cada transição inválida** da máquina de estados do sinistro.
 - A validação e a normalização de CPF, e-mail e telefone, inclusive os casos difíceis: DDD inexistente, ramal, dígitos de outros alfabetos.
 - `FieldLimits` (exatamente no limite e um caractere acima) e `MoneyLimits` (casas decimais e dígitos inteiros).

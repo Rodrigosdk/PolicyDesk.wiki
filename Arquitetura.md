@@ -82,7 +82,7 @@ A dependência de código vai da infraestrutura para o domínio (a classe implem
 
 | Benefício | Como aparece no PolicyDesk |
 | --- | --- |
-| **Testar sem banco** | A classe `Claim` é testada com `new Claim(...)` e nada mais. Os casos de uso são testados com repositórios falsos (*mocks*). Centenas de testes rodam em segundos |
+| **Testar sem banco** | A classe `Claim` é testada com `Claim.Create(...)` e nada mais. Os casos de uso são testados com repositórios falsos (*mocks*). Centenas de testes rodam em segundos |
 | **Trocar detalhes técnicos** | Trocar o EF Core por Dapper exigiria reescrever só a `Infrastructure`. O domínio e os casos de uso não mudariam uma linha |
 | **Regras em um só lugar** | "Só sinistros aprovados podem ser pagos" existe em um único método: `Claim.RegisterPayment()` |
 | **O código conta o que o sistema faz** | A pasta `Application/Claims` mostra `Register`, `Analysis`, `Approve`, `Deny`, `Payment`, `Listing`. Uncle Bob chama isso de *Screaming Architecture*: a estrutura "grita" o negócio, não o framework |

@@ -2,7 +2,7 @@
 
 > **Para quem é este artigo:** para quem quer entender onde as regras de negócio vivem no código, e para quem estuda modelagem orientada a objetos e DDD.
 >
-> **Pré-requisitos:** [Entendendo o negócio](Visao-Geral-do-Negocio) e noções de classes em C#. Termos como `private set` e construtor são explicados quando aparecem.
+> **Pré-requisitos:** [Entendendo o negócio](Visao-Geral-do-Negocio) e noções de classes em C#. Termos como `private set`, construtor e método de fábrica são explicados quando aparecem.
 >
 > **O que você vai aprender:** o que é um modelo de domínio "rico", como uma classe garante que nunca existe em estado inválido, como funciona uma máquina de estados em código, como validar CPF, telefone e dinheiro, e como o sistema decide que dia é hoje.
 
@@ -42,7 +42,7 @@ public ClaimStatus Status { get; private set; } = ClaimStatus.Pending;
 
 Qualquer código pode **ler** `claim.Status`, mas só a própria classe `Claim` pode **mudar**. Tentar `claim.Status = ClaimStatus.Paid` em outro arquivo é um erro de compilação.
 
-**2. O construtor valida tudo.** A única forma de criar um `Claim` é pelo construtor, e ele recusa dados inválidos lançando uma exceção. Se o objeto foi criado, ele é válido. Esse princípio se chama **Always-Valid Entity** (entidade sempre válida).
+**2. Um método de fábrica valida tudo.** O construtor de `Claim` é privado; a única forma de criar um sinistro é chamar `Claim.Create(...)`, um método estático que confere os dados, lança uma exceção se algo estiver errado e só então devolve o objeto. Se o objeto foi criado, ele é válido. Esse princípio se chama **Always-Valid Entity** (entidade sempre válida), e o método estático que cria o objeto se chama **método de fábrica** (*factory method*).
 
 **3. Métodos com nomes do negócio.** Em vez de `Status = X`, a entidade oferece `Approve()`, `Deny(motivo)`, `RegisterPayment()`. Cada método confere se a mudança é permitida antes de fazê-la.
 
@@ -109,7 +109,7 @@ public sealed class BusinessClock(TimeProvider timeProvider, TimeZoneInfo timeZo
 - O **`TimeZoneInfo`** vem da configuração `Business:TimeZone` (`America/Sao_Paulo`).
 - **`Today`** pega o instante atual, converte para o fuso de negócio e devolve só a data.
 
-Um detalhe de design: **as entidades não recebem o relógio**. É o caso de uso que pergunta `clock.Today` e passa o resultado como parâmetro: `new Policyholder(..., today)`. Assim, a entidade continua simples e testável, sem depender de nada externo. Os instantes (`CreatedAt`, `ApprovedAt`...) continuam usando `DateTime.UtcNow`, porque nenhuma regra depende deles.
+Um detalhe de design: **as entidades não recebem o relógio**. É o caso de uso que pergunta `clock.Today` e passa o resultado como parâmetro: `Policyholder.Create(..., today)`. Assim, a entidade continua simples e testável, sem depender de nada externo. Os instantes (`CreatedAt`, `ApprovedAt`...) continuam usando `DateTime.UtcNow`, porque nenhuma regra depende deles.
 
 ---
 
@@ -117,10 +117,27 @@ Um detalhe de design: **as entidades não recebem o relógio**. É o caso de uso
 
 ### `Claim`: o sinistro e sua máquina de estados
 
-O sinistro é a entidade mais interessante, porque tem um ciclo de vida. Veja o construtor:
+O sinistro é a entidade mais interessante, porque tem um ciclo de vida. Veja como ele nasce:
 
 ```csharp
-public Claim(Guid policyId, string description, decimal amount, DateOnly occurredOn)
+private Claim()
+{
+}
+
+public static Claim Create(Guid policyId, string description, decimal amount, DateOnly occurredOn)
+{
+    Validate(policyId, description, amount, occurredOn);
+
+    return new Claim
+    {
+        PolicyId = policyId,
+        Description = description.Trim(),
+        Amount = amount,
+        OccurredOn = occurredOn
+    };
+}
+
+private static void Validate(Guid policyId, string description, decimal amount, DateOnly occurredOn)
 {
     if (policyId == Guid.Empty)
         throw new DomainRuleException(ResourcesMessageException.POLICY_REQUIRED);
@@ -134,15 +151,16 @@ public Claim(Guid policyId, string description, decimal amount, DateOnly occurre
         throw new DomainRuleException(MoneyLimits.ClaimAmountInvalidPrecision);
     if (occurredOn == default)
         throw new DomainRuleException(ResourcesMessageException.CLAIM_OCCURRENCE_DATE_REQUIRED);
-
-    PolicyId = policyId;
-    Description = description.Trim();
-    Amount = amount;
-    OccurredOn = occurredOn;
 }
 ```
 
-Repare no formato: uma verificação por linha, cada uma saindo imediatamente com um erro (`throw`). Essas verificações se chamam **guard clauses** ("cláusulas de guarda"). Só depois de todas passarem, o objeto é preenchido. O resultado: não existe um `Claim` com valor negativo ou sem descrição em lugar nenhum do sistema.
+Repare no formato do `Validate`: uma verificação por linha, cada uma saindo imediatamente com um erro (`throw`). Essas verificações se chamam **guard clauses** ("cláusulas de guarda"). Só depois de todas passarem, o `Create` monta o objeto. Como o construtor é privado, ninguém fora da classe consegue pular essa etapa: não existe um `Claim` com valor negativo ou sem descrição em lugar nenhum do sistema.
+
+Por que um método de fábrica, e não um construtor público que valida? Três motivos:
+
+- **O nome diz a intenção.** `Claim.Create(...)` deixa claro que é a criação de um sinistro **novo**, com as regras de criação. O construtor privado, sem parâmetros, fica livre para o EF Core usar ao ler do banco (veja [Um construtor escondido para o banco](#um-construtor-escondido-para-o-banco)).
+- **As regras ficam juntas em um `Validate`.** As entidades que também podem ser alteradas, como `Policyholder`, reaproveitam o mesmo `Validate` no `Update`.
+- **O objeto só é montado no fim.** Nenhuma propriedade é preenchida antes de todas as regras passarem.
 
 Agora, as mudanças de estado:
 
@@ -221,15 +239,23 @@ public void Cancel()
 ### `Policyholder`: o segurado
 
 ```csharp
-public Policyholder(string name, string cpf, DateOnly birthDate, string email, string phone, DateOnly today)
+public static Policyholder Create(string name, string cpf, DateOnly birthDate, string email, string phone, DateOnly today)
 {
-    Name = NormalizeNameOrThrow(name);
-    Cpf = CpfValidator.NormalizeOrThrow(cpf);
-    BirthDate = EnsureValidBirthDate(birthDate, today);
-    Email = EmailValidator.NormalizeOrThrow(email);
-    Phone = EnsureValidPhone(phone);
+    ValidateCpf(cpf);
+    Validate(name, birthDate, email, phone, today);
+
+    return new Policyholder
+    {
+        Name = name.Trim(),
+        Cpf = CpfValidator.Normalize(cpf),
+        BirthDate = birthDate,
+        Email = EmailValidator.Normalize(email),
+        Phone = PhoneValidator.NormalizeOrThrow(phone)
+    };
 }
 ```
+
+O CPF tem uma validação separada (`ValidateCpf`) porque só existe na criação: depois de cadastrado, o CPF não muda. O resto (nome, nascimento, e-mail e telefone) fica no `Validate`, que o `Update` também usa.
 
 Três ideias aparecem aqui:
 
@@ -240,20 +266,17 @@ Três ideias aparecem aqui:
 ```csharp
 public void Update(string name, DateOnly birthDate, string email, string phone, DateOnly today)
 {
-    var normalizedName = NormalizeNameOrThrow(name);
-    var validBirthDate = EnsureValidBirthDate(birthDate, today);
-    var normalizedEmail = EmailValidator.NormalizeOrThrow(email);
-    var validPhone = EnsureValidPhone(phone);
+    Validate(name, birthDate, email, phone, today);
 
-    Name = normalizedName;
-    BirthDate = validBirthDate;
-    Email = normalizedEmail;
-    Phone = validPhone;
+    Name = name.Trim();
+    BirthDate = birthDate;
+    Email = EmailValidator.Normalize(email);
+    Phone = PhoneValidator.NormalizeOrThrow(phone);
     UpdatedAt = DateTime.UtcNow;
 }
 ```
 
-Primeiro, todas as validações, guardando os resultados em variáveis. Só depois, as atribuições. Se o telefone for inválido, o erro acontece antes de o nome ser alterado. A entidade nunca fica "meio atualizada". Isso é **atomicidade em memória**: ou tudo muda, ou nada muda.
+Primeiro, todas as validações. Só depois, as atribuições. Se o telefone for inválido, o erro acontece antes de o nome ser alterado. A entidade nunca fica "meio atualizada". Isso é **atomicidade em memória**: ou tudo muda, ou nada muda.
 
 **Métodos que parecem não fazer nada.** `RegisterPolicy()` só toca o `UpdatedAt`. Ele é chamado quando uma apólice é emitida para o segurado, e serve, como o `RegisterClaim` da apólice, para mudar a versão do registro no banco. Assim, se alguém tentar inativar o segurado no mesmo instante em que uma apólice é emitida, uma das duas operações é recusada. Detalhes em [Persistência › Proteção entre agregados](Persistencia-e-Banco-de-Dados#protegendo-regras-que-envolvem-duas-tabelas).
 
@@ -277,7 +300,7 @@ public static User Create(string name, string email, string password)
 
 O usuário é a pessoa que entra na API, e não tem relação com o segurado. As mesmas ideias aparecem em escala menor:
 
-- **Nasce válido.** `Create` exige nome (até 150 caracteres), e-mail válido e senha; o construtor é privado, então não há outro jeito de criar um usuário.
+- **Nasce válido.** Como as outras entidades, `User` tem construtor privado e é criado por `Create`, que exige nome (até 150 caracteres), e-mail válido e senha.
 - **A senha que chega já é o hash.** A entidade só exige que ela não esteja vazia. Quem calcula o hash é o caso de uso, pelo contrato `IPasswordHashing`, e quem confere o tamanho mínimo (8 caracteres) também é o caso de uso, porque depois do hash o tamanho original se perde. Veja [Autenticação e usuários](Autenticacao-e-Usuarios#o-hash-da-senha).
 - **Inativar é para sempre.** `Deactivate()` marca `Active = false` e grava `DeactivatedAt`. Não existe reativação: cadastrar o mesmo e-mail cria outro usuário.
 
@@ -285,16 +308,17 @@ O usuário é a pessoa que entra na API, e não tem relação com o segurado. As
 
 ## Um construtor escondido para o banco
 
-Todas as entidades têm, além do construtor público, um construtor privado e vazio:
+O único construtor de cada entidade é privado e vazio:
 
 ```csharp
-// Usado pelo EF Core ao carregar do banco: não reaplica as regras de criação
-private Claim() { }
+private Claim()
+{
+}
 ```
 
-Por quê? Quando o Entity Framework lê um registro do banco, ele precisa criar o objeto. Se usasse o construtor público, as validações rodariam de novo. Parece bom, mas imagine que uma regra nova entra em vigor: "nome com no máximo 150 caracteres". Um segurado cadastrado antes, com 200 caracteres, **não poderia mais ser lido**. O sistema quebraria por causa de dados antigos.
+O `Create` usa esse construtor depois de validar, e o EF Core usa o mesmo construtor ao ler um registro do banco, **sem** passar pelo `Create`. Por quê? Se a leitura passasse pelas regras de criação, as validações rodariam de novo. Parece bom, mas imagine que uma regra nova entra em vigor: "nome com no máximo 150 caracteres". Um segurado cadastrado antes, com 200 caracteres, **não poderia mais ser lido**. O sistema quebraria por causa de dados antigos.
 
-O construtor privado resolve isso: as regras de criação valem para dados **novos**; dados que já estão no banco são lidos como estão. O EF Core consegue usar construtores privados, e ninguém mais consegue.
+A separação resolve isso: as regras de criação, no `Create`, valem para dados **novos**; dados que já estão no banco são lidos como estão. O EF Core consegue usar construtores privados, e ninguém mais consegue.
 
 ---
 
@@ -311,7 +335,7 @@ Algumas validações são usadas em vários lugares, então ganharam classes pr�
 Por que duas formas de validar? Porque há dois usos diferentes:
 
 - A **camada de aplicação** usa `IsValid` para **juntar todos os erros** e devolvê-los de uma vez ao cliente: "CPF inválido; e-mail inválido; telefone inválido". Quem preenche um formulário prefere saber de tudo de uma vez.
-- A **entidade** usa `NormalizeOrThrow` para **garantir** a regra, parando no primeiro problema. Ela é a última linha de defesa.
+- A **entidade** usa as mesmas checagens no seu `Validate` para **garantir** a regra, lançando `DomainRuleException` no primeiro problema. Ela é a última linha de defesa. O telefone usa `NormalizeOrThrow` direto, porque a normalização para E.164 já é a própria validação.
 
 ### `CpfValidator`: como funcionam os dígitos verificadores
 
@@ -492,13 +516,13 @@ A consequência é que **regras que envolvem mais de um agregado** são coordena
 1. Abra `tests/src/PolicyDesk.Domain.Tests/Entities/ClaimsTests.cs` e leia os testes de transição. Eles são a especificação executável da máquina de estados.
 2. Escreva um teste que tente aprovar um sinistro `Pending` e confira a mensagem da exceção.
 3. Calcule à mão os dígitos verificadores do CPF `123.456.789-??` e confira com `CpfValidator.IsValid`.
-4. Tente criar um `Policy` com `coverageAmount: 1000.005m` e veja a exceção.
+4. Tente criar uma apólice com `Policy.Create(..., coverageAmount: 1000.005m, ...)` e veja a exceção. Depois tente `new Policy()` fora da classe e veja o erro de compilação.
 
 ---
 
 ## Resumo
 
-- O PolicyDesk usa um **modelo rico**: as entidades protegem as próprias regras com `private set`, construtores que validam e métodos com nomes do negócio.
+- O PolicyDesk usa um **modelo rico**: as entidades protegem as próprias regras com `private set`, métodos de fábrica (`Create`) que validam, construtores privados e métodos com nomes do negócio.
 - O fluxo do sinistro é uma **máquina de estados** garantida pelo compilador.
 - Datas de calendário são `DateOnly`; instantes são `DateTime` em UTC; "hoje" vem do `BusinessClock`, no fuso de negócio.
 - Validadores reutilizáveis normalizam e validam CPF, e-mail, telefone e dinheiro.
