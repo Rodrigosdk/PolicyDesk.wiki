@@ -1336,7 +1336,7 @@ O domínio e a aplicação lançam exceções **com significado** ("não encontr
 `errors` e `traceId` são **extensões**, permitidas pela RFC. A configuração em `ProblemDetailsSetup` garante três coisas:
 
 1. **`CustomizeProblemDetails`** acrescenta `instance`, `traceId` e `errors` a qualquer ProblemDetails gerado.
-2. **`InvalidModelStateResponseFactory`** substitui a resposta padrão de JSON malformado (que usaria `errors` como dicionário) pela mesma lista das demais respostas.
+2. **`InvalidModelStateResponseFactory`** substitui a resposta padrão de JSON malformado (que usaria `errors` como dicionário) pela mesma lista das demais respostas. Os erros de leitura da URL, como `?pagina=abc`, saem com mensagens do `.resx` configuradas em `ModelBindingMessages`, e não com o texto do framework em inglês.
 3. **`UseStatusCodePages`** dá corpo às respostas que sairiam vazias (404 de rota, 405).
 
 **Uma sutileza: `PostConfigure`.**
@@ -1621,11 +1621,25 @@ public partial class StringConverter : JsonConverter<string>
 }
 ```
 
-`"  Maria    da   Silva  "` chega ao caso de uso como `"Maria da Silva"`. Isso vale para **todos** os textos de **todas** as requisições.
+`"  Maria    da   Silva  "` chega ao caso de uso como `"Maria da Silva"`. Isso vale para **todos** os textos de **todas** as requisições, com uma exceção explícita: a senha (veja abaixo).
 
 O `[GeneratedRegex]` é outro gerador de código: a expressão regular é convertida em C# na compilação, sem custo de interpretação durante a execução.
 
-**Custos e alternativas.** Normalizar tudo pode ser indesejado para campos em que os espaços importam. A senha é um caso real: hoje ela também passa pelo conversor, então `" minha  senha "` vira `"minha senha"` antes do hash. Como o cadastro e o login passam pelo mesmo conversor, o login continua funcionando, mas senhas que diferem só nos espaços viram a mesma. Para evitar isso, seria preciso uma exceção explícita, como um `[JsonConverter]` próprio no campo `Senha`. As normalizações específicas de cada conceito (CPF só com dígitos, e-mail em minúsculas) ficam nos validadores do domínio, porque são regras de negócio.
+**A exceção: a senha.** Na senha, os espaços fazem parte do segredo: se `" minha  senha "` virasse `"minha senha"`, senhas que diferem só nos espaços acabariam iguais. Por isso o campo `Senha` declara um conversor próprio, que devolve o texto como chegou:
+
+```csharp
+public class RequestUserJson
+{
+    public string Nome { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    [JsonConverter(typeof(RawStringConverter))]
+    public string Senha { get; set; } = string.Empty;
+}
+```
+
+Por que o `RawStringConverter` vence o `StringConverter` global? O System.Text.Json escolhe **um** conversor por propriedade, nesta ordem de precedência: o `[JsonConverter]` na **propriedade**; os conversores registrados em `JsonSerializerOptions.Converters` (onde está o `StringConverter`); o `[JsonConverter]` no **tipo**; e os conversores nativos. O atributo na propriedade é o primeiro da lista, então os dois nunca rodam em sequência. O `RawStringConverter` mora no projeto `Communication`, ao lado dos DTOs que o usam, porque o `Communication` não pode referenciar a Api.
+
+**Custos e alternativas.** Normalizar tudo é cômodo, mas exige lembrar das exceções: um campo novo em que os espaços importam precisa do mesmo atributo. As normalizações específicas de cada conceito (CPF só com dígitos, e-mail em minúsculas) ficam nos validadores do domínio, porque são regras de negócio.
 
 **Para praticar.** Cadastre um segurado com o nome `"   Ana    Souza "` e confira como ele foi gravado.
 
@@ -1907,7 +1921,7 @@ A convenção de nomes, `Deve_<Resultado>_Quando_<Condição>`, transforma o nom
 | Options Pattern | `Infrastructure/Configuration/DatabaseOptions.cs`, `BusinessOptions.cs`, `JwtOptions.cs` |
 | Relógio injetável | `Domain/SeedWorks/BusinessClock.cs`, `Infrastructure/DependencyInjectionExtension.cs` |
 | Source-Generated Logging | `Application/Logging/ApplicationLogs.cs`, `Api/Logging/ApiLogs.cs` |
-| Normalização na borda | `Api/Converters/StringConverter.cs` |
+| Normalização na borda | `Api/Converters/StringConverter.cs`, `Communication/Converters/RawStringConverter.cs` |
 | Test Data Builder / Object Mother | `tests/src/CommonTestUtilities/` |
 | Shared Fixture | `PolicyDeskApplicationFactory.cs`, `PostgreSqlInfrastructureFixture.cs` |
 

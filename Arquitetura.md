@@ -171,7 +171,7 @@ A camada que fala HTTP, e o lugar onde todas as peças são montadas (a **raiz d
 - `Filters/ExceptionFilter` e `Errors/ProblemDetailsSetup`: transformam exceções em respostas de erro padronizadas.
 - `Security/`: a validação do token JWT, a política que exige token em todo endpoint e o cadeado do Swagger. Veja [Autenticação e usuários](Autenticacao-e-Usuarios).
 - `Observability/`: logs, traces, métricas e o cabeçalho `X-Trace-Id`.
-- `Converters/StringConverter`: limpa os espaços de todo texto recebido.
+- `Converters/StringConverter`: limpa os espaços de todo texto recebido, menos da senha.
 - `Program.cs`: monta o pipeline HTTP e registra as dependências.
 
 ### `PolicyDesk.Communication`: o contrato público

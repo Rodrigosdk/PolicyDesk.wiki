@@ -235,6 +235,11 @@ Isso quebraria a promessa de "`errors` é sempre uma lista". O PolicyDesk substi
 
 Se não houver mensagem utilizável, usa uma genérica: "A requisição é inválida. Verifique o formato e os campos enviados."
 
+**E os erros da URL?** Um valor que não pode ser lido de um parâmetro da URL (`?pagina=abc`, `?status=Foo`) também cai nessa fábrica, mas a mensagem vem do *model binding* do ASP.NET, que por padrão é em inglês ("The value 'abc' is not valid."). O `ModelBindingMessages`, registrado no `AddControllers`, troca essas mensagens pelas do `.resx`, no idioma pedido:
+
+- Para o `status` da listagem de apólices, `INVALID_POLICY_STATUS`: "Status de apólice inválido."
+- Para os demais parâmetros, `INVALID_REQUEST`, a mensagem genérica acima.
+
 ### 3. As redes de segurança
 
 `UseExceptionHandler` captura exceções que acontecem **fora** dos controllers (em um middleware, por exemplo). `UseStatusCodePages` dá corpo a respostas que o framework geraria vazias, como o 404 de uma rota inexistente. As duas usam o mesmo serviço de ProblemDetails, então passam pela mesma personalização:
@@ -439,7 +444,7 @@ As mensagens com lacunas são formatadas na cultura da requisição, então apar
 | `INVALID_REQUEST` | A requisição é inválida. Verifique o formato e os campos enviados. | 400 |
 | `UNKNOWN_ERROR` | Ocorreu um erro inesperado. Tente novamente mais tarde. | 500 |
 
-A lista completa está no próprio `.resx`. Três mensagens nunca chegam ao cliente: `MISSING_CONNECTION_STRING`, `INVALID_BUSINESS_TIME_ZONE` e `INVALID_JWT_CONFIGURATION` aparecem no log quando a aplicação se recusa a subir por falta de configuração. E `INVALID_POLICY_STATUS` só aparece quando o caso de uso de listagem é chamado direto, como nos testes: pela API, um `status` inexistente é recusado antes, quando o ASP.NET lê a URL, com a mensagem do próprio framework.
+A lista completa está no próprio `.resx`. Três mensagens nunca chegam ao cliente: `MISSING_CONNECTION_STRING`, `INVALID_BUSINESS_TIME_ZONE` e `INVALID_JWT_CONFIGURATION` aparecem no log quando a aplicação se recusa a subir por falta de configuração.
 
 ---
 

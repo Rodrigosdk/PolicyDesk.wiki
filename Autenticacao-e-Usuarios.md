@@ -125,7 +125,7 @@ O cadastro fica em `POST /api/usuarios`, no `UsersController`; o login fica em `
 
 O `RegisterUserUseCase`:
 
-1. Valida nome (até 150 caracteres), e-mail e senha (no mínimo 8 caracteres), **acumulando** os erros (padrão Notification, veja [Tratamento de Erros](Tratamento-de-Erros#vários-erros-de-uma-vez)).
+1. Valida nome (até 150 caracteres), e-mail e senha (no mínimo 8 caracteres, contando os espaços, que chegam como foram digitados; veja [Design Patterns › Normalização na borda](Design-Patterns#normalização-na-borda)), **acumulando** os erros (padrão Notification, veja [Tratamento de Erros](Tratamento-de-Erros#vários-erros-de-uma-vez)).
 2. Recusa com `400` um e-mail já usado por um usuário **ativo**.
 3. Grava o usuário com o hash da senha.
 4. Devolve `201` com o nome e um token, para o cliente já sair logado.

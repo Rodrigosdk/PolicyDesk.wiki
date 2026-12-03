@@ -102,7 +102,7 @@ A documentação interativa (`/swagger`) e a especificação OpenAPI (`/openapi/
 | Datas de calendário | Somente `"2026-05-10"`. Uma data com horário (`"2026-05-10T00:00:00"`) recebe `400` | Uma data não tem horário nem fuso; aceitar horário abriria espaço para mudar de dia na conversão |
 | Instantes | ISO 8601 em UTC (`"2026-11-03T14:22:10.512Z"`) | Um ponto exato no tempo; o cliente converte para o fuso de quem lê |
 | "Hoje" | Calculado no fuso de Brasília, não em UTC | Veja [Entendendo o negócio](Visao-Geral-do-Negocio#o-que-é-hoje-a-questão-do-fuso-horário) |
-| Textos | Espaços nas pontas são removidos, e espaços repetidos viram um só | `"  Maria   Silva "` vira `"Maria Silva"` |
+| Textos | Espaços nas pontas são removidos, e espaços repetidos viram um só. A senha é a exceção: chega como foi digitada | `"  Maria   Silva "` vira `"Maria Silva"` |
 | Dinheiro | Número decimal, sem formatação (`50000.00`), com até 16 dígitos inteiros e 2 casas | Mais casas seriam arredondadas em silêncio pelo banco |
 | Status | Texto em português (`Ativa`, `EmAnalise`...) | Legível sem tabela de códigos |
 | Tamanho do corpo | No máximo 64 KB | Proteção contra abuso |
@@ -152,7 +152,7 @@ Cadastra um usuário e já devolve um token, para o cliente sair logado.
 | --- | --- | --- | --- |
 | `nome` | texto | ✔️ | Até 150 caracteres |
 | `email` | texto | ✔️ | E-mail válido, até 254 caracteres; único entre os usuários ativos |
-| `senha` | texto | ✔️ | No mínimo 8 caracteres |
+| `senha` | texto | ✔️ | No mínimo 8 caracteres. Os espaços são mantidos como digitados |
 
 ```json
 {
@@ -358,7 +358,7 @@ GET /api/apolices?seguradoId=9b2f3c1e-0d4a-4b8e-9f6a-2c1d3e4f5a6b&status=Ativa&p
 | Resposta | Quando |
 | --- | --- |
 | `200` | Página, possivelmente vazia |
-| `400` | `status` inexistente (recusado já na leitura da URL, com a mensagem do framework, em inglês: `"The value 'X' is not valid."`); `pagina` ou `tamanhoPagina` fora dos limites |
+| `400` | `status` inexistente ("Status de apólice inválido."); `pagina` ou `tamanhoPagina` fora dos limites ou que não sejam números |
 
 #### `GET /api/apolices/{id}`
 
